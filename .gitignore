@@ -8,3 +8,4 @@ dist/
 .DS_Store
 apps/server/data/
 .claude/worktrees/
+dist-bundle/

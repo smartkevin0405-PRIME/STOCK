@@ -1,0 +1,165 @@
+#!/data/data/com.termux/files/usr/bin/bash
+# 폰(Termux)에서 STOCK 서버 관리. 설명: docs/PHONE-SERVER.md
+#   stock start | stop | restart | status | log | update | backup | passwd
+set -uo pipefail
+
+HOME_DIR="${STOCK_HOME:-$HOME/stock}"
+APP="$HOME_DIR/app"
+DATA="$HOME_DIR/data"
+ENV_FILE="$HOME_DIR/.env"
+LOG="$HOME_DIR/server.log"
+PIDFILE="$HOME_DIR/server.pid"
+REPO="${STOCK_REPO:-smartkevin0405-PRIME/STOCK}"
+BUNDLE_URL="${STOCK_BUNDLE_URL:-https://github.com/$REPO/releases/download/server-latest/stock-server.tar.gz}"
+PORT="$(grep -E '^PORT=' "$ENV_FILE" 2>/dev/null | cut -d= -f2)"
+PORT="${PORT:-8787}"
+
+running() {
+  [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null
+}
+
+# 로그가 5MB 넘으면 하나만 남기고 정리
+rotate_log() {
+  if [ -f "$LOG" ] && [ "$(wc -c < "$LOG")" -gt 5242880 ]; then
+    mv -f "$LOG" "$LOG.1"
+  fi
+}
+
+# 서버가 죽으면 5초 뒤 다시 켜는 반복 (stock start가 배경에서 실행)
+run_loop() {
+  local child=""
+  trap '[ -n "$child" ] && kill "$child" 2>/dev/null; wait "$child" 2>/dev/null; exit 0' TERM INT
+  while true; do
+    rotate_log
+    echo "[stock] 서버 시작 $(date '+%F %T')" >> "$LOG"
+    node --env-file="$ENV_FILE" "$APP/server.mjs" >> "$LOG" 2>&1 &
+    child=$!
+    wait "$child"
+    echo "[stock] 서버 꺼짐 (코드 $?), 5초 뒤 다시 켬 $(date '+%F %T')" >> "$LOG"
+    child=""
+    sleep 5
+  done
+}
+
+health() {
+  curl -fs --max-time 5 "http://127.0.0.1:$PORT/api/health"
+}
+
+cmd_start() {
+  if running; then echo "이미 켜져 있어요 (stock status)"; return 0; fi
+  [ -f "$APP/server.mjs" ] || { echo "서버 파일이 없어요. stock update 먼저"; return 1; }
+  [ -f "$ENV_FILE" ] || { echo "$ENV_FILE 이 없어요. 설치 스크립트를 다시 실행하세요"; return 1; }
+  # 화면이 꺼져도 폰이 잠들지 않게
+  command -v termux-wake-lock > /dev/null && termux-wake-lock
+  nohup "$0" _run > /dev/null 2>&1 &
+  echo $! > "$PIDFILE"
+  echo -n "켜는 중"
+  for _ in $(seq 1 60); do
+    if health > /dev/null; then echo; echo "✅ 켜졌어요 (포트 $PORT)"; return 0; fi
+    echo -n "."
+    sleep 2
+  done
+  echo
+  echo "⚠️ 아직 응답이 없어요. 처음엔 종목 목록 받느라 오래 걸릴 수 있어요. stock log 로 확인"
+}
+
+cmd_stop() {
+  if ! running; then echo "꺼져 있어요"; rm -f "$PIDFILE"; return 0; fi
+  kill "$(cat "$PIDFILE")" 2>/dev/null
+  for _ in $(seq 1 20); do running || break; sleep 0.5; done
+  rm -f "$PIDFILE"
+  echo "껐어요"
+}
+
+cmd_status() {
+  if running; then echo "🟢 켜져 있음 (pid $(cat "$PIDFILE"))"; else echo "🔴 꺼져 있음"; fi
+  [ -f "$APP/VERSION" ] && echo "버전: $(cat "$APP/VERSION")"
+  if h="$(health)"; then echo "응답: $h"; else echo "응답: 없음"; fi
+  echo "데이터: $DATA ($(du -sh "$DATA" 2>/dev/null | cut -f1))"
+  echo "폰에서 접속할 주소: Tailscale 앱에 나오는 이 폰의 IP → http://100.x.x.x:$PORT"
+}
+
+cmd_log() {
+  [ -f "$LOG" ] || { echo "로그가 아직 없어요"; return 0; }
+  echo "(빠져나오기: Ctrl+C. 서버는 계속 돌아요)"
+  tail -n 50 -f "$LOG"
+}
+
+cmd_update() {
+  local tmp
+  tmp="$(mktemp -d)"
+  echo "새 버전 받는 중: $BUNDLE_URL"
+  if ! curl -fL --progress-bar --retry 3 -o "$tmp/stock-server.tar.gz" "$BUNDLE_URL"; then
+    echo "❌ 받지 못했어요. 인터넷 연결, 또는 GitHub Releases에 server-latest가 있는지 확인"
+    rm -rf "$tmp"; return 1
+  fi
+  tar -xzf "$tmp/stock-server.tar.gz" -C "$tmp" || { echo "❌ 압축 풀기 실패"; rm -rf "$tmp"; return 1; }
+  [ -f "$tmp/stock-server/server.mjs" ] || { echo "❌ 파일이 이상해요"; rm -rf "$tmp"; return 1; }
+  local was_running=0
+  running && was_running=1 && cmd_stop
+  rm -rf "$APP.old"
+  [ -d "$APP" ] && mv "$APP" "$APP.old"
+  mv "$tmp/stock-server" "$APP"
+  rm -rf "$tmp" "$APP.old"
+  echo "✅ 받았어요: $(cat "$APP/VERSION" 2>/dev/null)"
+  # 계좌 데이터($DATA)는 그대로
+  [ "$was_running" = 1 ] && cmd_start
+  return 0
+}
+
+cmd_backup() {
+  local dest_root="$HOME/storage/downloads"
+  if [ ! -d "$dest_root" ]; then
+    echo "폰 저장공간 권한이 없어요. termux-setup-storage 실행 → 허용 후 다시 해주세요"
+    return 1
+  fi
+  local dest="$dest_root/stock-backup-$(date +%F-%H%M)"
+  local was_running=0
+  # DB가 깨지지 않게 잠깐 끄고 복사
+  running && was_running=1 && cmd_stop
+  cp -r "$DATA" "$dest"
+  [ "$was_running" = 1 ] && cmd_start
+  echo "✅ 백업: 내 파일 → 다운로드 → $(basename "$dest")"
+}
+
+cmd_passwd() {
+  local p1 p2
+  read -rsp "새 비밀번호: " p1; echo
+  read -rsp "한 번 더: " p2; echo
+  [ -n "$p1" ] || { echo "비어 있어요"; return 1; }
+  [ "$p1" = "$p2" ] || { echo "두 번 입력이 달라요"; return 1; }
+  [ "${#p1}" -ge 8 ] || { echo "8자 이상으로 해주세요"; return 1; }
+  [[ "$p1" != *"'"* ]] || { echo "작은따옴표(')는 빼주세요"; return 1; }
+  grep -v '^APP_PASSWORD=' "$ENV_FILE" > "$ENV_FILE.tmp"
+  printf "APP_PASSWORD='%s'\n" "$p1" >> "$ENV_FILE.tmp"
+  mv "$ENV_FILE.tmp" "$ENV_FILE"
+  chmod 600 "$ENV_FILE"
+  echo "바꿨어요. 예전 로그인은 모두 풀려서 앱에서 새 비밀번호로 다시 로그인해야 해요"
+  running && { cmd_stop; cmd_start; }
+  return 0
+}
+
+case "${1:-}" in
+  start) cmd_start ;;
+  stop) cmd_stop ;;
+  restart) cmd_stop; cmd_start ;;
+  status) cmd_status ;;
+  log | logs) cmd_log ;;
+  update) cmd_update ;;
+  backup) cmd_backup ;;
+  passwd | password) cmd_passwd ;;
+  _run) run_loop ;;
+  *)
+    cat <<EOF
+STOCK 폰 서버
+  stock start     켜기
+  stock stop      끄기
+  stock restart   다시 켜기
+  stock status    상태 보기
+  stock log       로그 보기
+  stock update    새 버전 받기 (계좌 데이터는 그대로)
+  stock backup    계좌 데이터를 다운로드 폴더에 백업
+  stock passwd    로그인 비밀번호 바꾸기
+EOF
+    ;;
+esac

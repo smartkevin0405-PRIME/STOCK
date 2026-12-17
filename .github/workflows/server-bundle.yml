@@ -1,0 +1,69 @@
+# 폰 서버용 묶음(stock-server.tar.gz) 만들기. 설명: docs/PHONE-SERVER.md
+# main에 올라가면 Releases의 server-latest에 올려서 폰에서 바로 받게 함
+# 다른 브랜치에서는 Actions 실행 화면의 Artifacts에만 올림
+name: Server bundle
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'apps/server/**'
+      - 'apps/web/**'
+      - 'packages/**'
+      - 'package-lock.json'
+      - 'scripts/bundle-server.sh'
+      - '.github/workflows/server-bundle.yml'
+
+concurrency:
+  group: server-bundle-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  bundle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: 묶음 만들기
+        run: bash scripts/bundle-server.sh
+
+      # 묶음이 실제로 켜지는지 확인 (가짜 시세, 로그인 켬)
+      - name: 실행 확인
+        run: |
+          cd dist-bundle/stock-server
+          MARKET_DATA=mock DATA_DIR="$RUNNER_TEMP/data" WEB_DIR="$PWD/web" APP_PASSWORD=check PORT=8790 LOG_LEVEL=warn node server.mjs &
+          for i in $(seq 1 30); do
+            if curl -fs http://localhost:8790/api/health; then echo; break; fi
+            sleep 1
+          done
+          curl -fs http://localhost:8790/api/health > /dev/null
+          curl -fs -o /dev/null http://localhost:8790/
+          kill %1
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: stock-server
+          path: dist-bundle/stock-server.tar.gz
+          if-no-files-found: error
+
+      - name: Releases에 올리기 (main만)
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view server-latest > /dev/null 2>&1; then
+            gh release create server-latest --prerelease --title "폰 서버용 묶음 (자동)" \
+              --notes "main이 바뀔 때마다 자동으로 새로 올라가요. 폰에서 stock update로 받으세요 (docs/PHONE-SERVER.md)"
+          fi
+          gh release upload server-latest dist-bundle/stock-server.tar.gz --clobber
