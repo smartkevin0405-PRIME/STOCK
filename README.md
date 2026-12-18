@@ -4,7 +4,7 @@
 
 - 기획서: [docs/PLAN.md](docs/PLAN.md)
 - 안드로이드 앱(APK)·앱 푸시: [docs/APK.md](docs/APK.md)
-- 서버 배포: [docs/DEPLOY.md](docs/DEPLOY.md) (클라우드) / [docs/PHONE-SERVER.md](docs/PHONE-SERVER.md) (안 쓰는 안드로이드 폰, 카드 인증 없이)
+- 서버 배포: [docs/WINDOWS-SERVER.md](docs/WINDOWS-SERVER.md) (집 윈도우 노트북, 추천) / [docs/PHONE-SERVER.md](docs/PHONE-SERVER.md) (안 쓰는 안드로이드 폰) / [docs/DEPLOY.md](docs/DEPLOY.md) (클라우드). 앞의 둘은 카드 인증 없이
 - 진행 상황: **기획서 로드맵(M0~M5 + 선택 기능) 전부 구현**. 실제 서버 배포·폰 설치·키가 필요한 기능 확인은 남음
 
 ## 실행
@@ -20,7 +20,8 @@ npm run build && npm start   # 배포용: 서버가 빌드된 웹앱까지 같�
 ```
 
 서버에 올리는 방법(Oracle Cloud 무료 VM + Docker + 자동 https): [docs/DEPLOY.md](docs/DEPLOY.md)
-안 쓰는 안드로이드 폰을 서버로 (Termux + Tailscale, 가입·카드 없이): [docs/PHONE-SERVER.md](docs/PHONE-SERVER.md)
+집 윈도우 노트북을 서버로 (명령어 한 줄 + Tailscale https, 가입·카드 없이): [docs/WINDOWS-SERVER.md](docs/WINDOWS-SERVER.md)
+안 쓰는 안드로이드 폰을 서버로 (Termux + Tailscale): [docs/PHONE-SERVER.md](docs/PHONE-SERVER.md)
 
 환경변수 (전부 선택, 없어도 동작):
 
