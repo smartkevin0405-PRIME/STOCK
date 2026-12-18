@@ -4,7 +4,7 @@
 
 - 기획서: [docs/PLAN.md](docs/PLAN.md)
 - 안드로이드 앱(APK)·앱 푸시: [docs/APK.md](docs/APK.md)
-- 서버 배포: [docs/DEPLOY.md](docs/DEPLOY.md)
+- 서버 배포: [docs/WINDOWS-SERVER.md](docs/WINDOWS-SERVER.md) (집 윈도우 노트북, 추천) / [docs/PHONE-SERVER.md](docs/PHONE-SERVER.md) (안 쓰는 안드로이드 폰) / [docs/DEPLOY.md](docs/DEPLOY.md) (클라우드). 앞의 둘은 카드 인증 없이
 - 진행 상황: **기획서 로드맵(M0~M5 + 선택 기능) 전부 구현**. 실제 서버 배포·폰 설치·키가 필요한 기능 확인은 남음
 
 ## 실행
@@ -20,6 +20,8 @@ npm run build && npm start   # 배포용: 서버가 빌드된 웹앱까지 같�
 ```
 
 서버에 올리는 방법(Oracle Cloud 무료 VM + Docker + 자동 https): [docs/DEPLOY.md](docs/DEPLOY.md)
+집 윈도우 노트북을 서버로 (명령어 한 줄 + Tailscale https, 가입·카드 없이): [docs/WINDOWS-SERVER.md](docs/WINDOWS-SERVER.md)
+안 쓰는 안드로이드 폰을 서버로 (Termux + Tailscale): [docs/PHONE-SERVER.md](docs/PHONE-SERVER.md)
 
 환경변수 (전부 선택, 없어도 동작):
 
@@ -35,6 +37,7 @@ npm run build && npm start   # 배포용: 서버가 빌드된 웹앱까지 같�
 | `APP_PASSWORD` | 없음 (로그인 끔) | 로그인 비밀번호. 배포할 땐 꼭 설정 |
 | `AUTH_SECRET` | 자동 생성 | 로그인 토큰 서명 키. 없으면 `DATA_DIR/auth-secret`에 만들어 저장 |
 | `TRUST_PROXY` | 없음 | Caddy 같은 프록시 뒤에서 돌릴 때 `1` (로그인 시도 제한이 실제 IP 기준으로) |
+| `LOG_LEVEL` | 없음 (요청 로그 전부) | `warn`이면 요청마다 남는 로그를 줄여요 (폰 서버 기본값) |
 | `WEB_DIR` | `apps/web/dist` | 서버가 같이 서비스할 웹 빌드 폴더 |
 | `KIS_APP_KEY` / `KIS_APP_SECRET` | 없음 | (선택) 한국투자증권 Open API. 넣으면 실시간 시세·호가창. 시세 조회만 하고 주문은 절대 안 함 |
 | `KIS_ENV` | `real` | `real` 실전 / `paper` 모의투자 키 |

@@ -105,7 +105,8 @@ const app = await buildApp({
   auth,
   webDir: existsSync(join(webDir, 'index.html')) ? webDir : undefined,
   trustProxy: process.env.TRUST_PROXY === '1',
-  logger: true,
+  // LOG_LEVEL=warn 이면 요청마다 남는 로그를 줄임 (폰 서버처럼 저장공간이 작을 때)
+  logger: process.env.LOG_LEVEL ? { level: process.env.LOG_LEVEL } : true,
 });
 await app.listen({ port, host });
 

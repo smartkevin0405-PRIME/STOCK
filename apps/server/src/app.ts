@@ -36,7 +36,8 @@ export interface AppOptions {
   achievements?: AchievementService;
   /** 타임머신 리플레이 결과 저장소 */
   replay?: ReplayStore;
-  logger?: boolean;
+  /** 요청 로그. true(info), false(끔), 또는 { level: 'warn' } 같은 레벨 */
+  logger?: boolean | { level: string };
   /** 비밀번호 로그인 (없으면 로그인 없이) */
   auth?: AuthService;
   /** 빌드된 웹앱 폴더 (있으면 같은 포트에서 같이 서비스) */

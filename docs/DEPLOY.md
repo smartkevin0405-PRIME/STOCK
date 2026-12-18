@@ -1,5 +1,7 @@
 # 배포 가이드 (Oracle Cloud 무료 VM)
 
+> 클라우드 가입(카드 인증)이 어렵다면: 집 윈도우 노트북 → [WINDOWS-SERVER.md](WINDOWS-SERVER.md), 안 쓰는 안드로이드 폰 → [PHONE-SERVER.md](PHONE-SERVER.md)
+
 서버 1대에 **앱(서버+웹)** 과 **Caddy(자동 https)** 를 Docker로 같이 올려요.
 폰 푸시는 https 주소에서만 동작해서 도메인이 꼭 필요해요 (무료 도메인으로 충분).
 
