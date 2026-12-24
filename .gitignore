@@ -9,3 +9,9 @@ dist/
 apps/server/data/
 .claude/worktrees/
 dist-bundle/
+
+# 앱 서명 키·비밀번호 (이 노트북에만 둠, 절대 커밋 금지)
+keys/
+*.jks
+*.keystore
+*.p12

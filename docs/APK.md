@@ -92,6 +92,34 @@ FIREBASE_SERVICE_ACCOUNT=/home/ubuntu/stock/firebase-key.json npm start -w @stoc
 - 앱을 지우거나 알림을 끈 폰은 서버가 알아서 목록에서 빼요
 - 알림을 누르면 해당 종목 화면이 열려요
 
+## 5. 내 노트북에서 서명하기 (Windows)
+
+서명 키를 GitHub 같은 곳에 올리지 않고, 노트북 안에서만 APK를 서명해요.
+필요한 것: Android Studio (Java와 SDK build-tools를 같이 써요)
+
+### 처음 한 번 — 서명 키 만들기
+
+```powershell
+.\tools\sign-apk.cmd -Init
+```
+
+- `keys/signing.p12`(서명 키)와 `keys/password.txt`(무작위 비밀번호)가 생겨요. 비밀번호를 외우거나 입력할 일은 없어요
+- `keys/`는 깃·Docker 이미지에 안 들어가고, 내 Windows 계정만 열 수 있게 권한을 걸어요
+- Claude Code는 `.claude/settings.json`의 차단 규칙 때문에 이 폴더를 파일 도구로 읽거나 고칠 수 없어요
+- **`keys/` 폴더는 USB 같은 오프라인 저장소에 백업해 두세요.** 잃으면 같은 서명으로 업데이트할 수 없어요
+
+### 서명하기
+
+미서명 APK를 `tools\sign-apk.cmd`에 끌어다 놓거나, 더블클릭해서 파일을 고르면 돼요. 명령으로는:
+
+```powershell
+.\tools\sign-apk.cmd "C:\경로\app-release-unsigned.apk"
+```
+
+- 원본 옆에 `이름-signed.apk`가 생겨요 (정렬 → 서명 → 확인까지 자동)
+- 이미 서명된 APK(GitHub Actions의 `app-debug.apk` 등)를 넣으면 내 키로 다시 서명해요
+- 폰에 **다른 서명**의 STOCK 앱이 깔려 있으면 한 번 지우고 설치해야 해요. 그다음부터는 덮어 설치돼요
+
 ## 문제 해결
 
 | 증상 | 확인할 것 |
