@@ -1,7 +1,6 @@
 import { buildClosedTrades, calcMaxDrawdown, type ClosedTrade } from '@stock/core';
 import type { Achievement, AchievementUnlock, AchievementsView, Challenge } from '@stock/shared';
 import type { DatabaseSync } from 'node:sqlite';
-import { adjustForSplits } from './corporate';
 import type { TradingService } from './service';
 import { periodStart } from './stats';
 
@@ -325,8 +324,7 @@ export class AchievementService {
     const trades: ClosedTrade[] = [];
     for (const acc of this.trading.repo.accounts(u)) {
       try {
-        const splits = this.trading.repo.corporateActions(acc.id).filter((a) => a.kind === 'split');
-        trades.push(...buildClosedTrades(adjustForSplits(this.trading.repo.allFills(acc.id), splits)));
+        trades.push(...buildClosedTrades(this.trading.adjustedFills(acc.id)));
       } catch {
         // 기록이 어긋난 시즌은 건너뜀
       }

@@ -7,6 +7,9 @@ export type Market = 'KR' | 'US';
 export type Currency = 'KRW' | 'USD';
 export type Exchange = 'KOSPI' | 'KOSDAQ' | 'NASDAQ' | 'NYSE' | 'AMEX';
 
+/** 주식이 아닌 상장 상품. 국내는 호가단위·거래세가 주식과 다름 */
+export type StockKind = 'etf' | 'etn';
+
 export interface StockInfo {
   /** 한국: 6자리 종목코드, 미국: 티커 */
   code: string;
@@ -19,6 +22,10 @@ export interface StockInfo {
   aliases?: string[];
   /** 네이버 해외주식 코드 (예: AAPL.O, BRKb) */
   naverCode?: string;
+  /** ETF·ETN일 때만 (없으면 일반 주식) */
+  kind?: StockKind;
+  /** 상장폐지·종목코드 변경 등으로 전체 종목 목록에서 빠진 보유 종목 */
+  unlisted?: boolean;
 }
 
 export interface Quote {
@@ -177,6 +184,8 @@ export interface AccountView {
   openOrders: number;
   /** 오늘(한국시간 오전 7시 기준) 시작 총자산 → '오늘 수익' 계산용 */
   dayBase?: { day: string; totalKrw: number };
+  /** 보유 종목의 마지막으로 확인된 가격 (지금 시세를 못 받을 때 평가용) */
+  lastPrices?: Record<string, number>;
   /** 달러를 평균 얼마에 샀는지 (원/달러) → 환율 변동 손익 계산용 */
   avgUsdRate?: number;
 }
@@ -232,6 +241,8 @@ export type AccountEvent =
   | { event: 'order'; order: Order; stock?: StockInfo }
   | { event: 'fx'; trade: FxTrade }
   | { event: 'reset'; season: number }
+  /** 하루 시작 자산이 새로 기록됨 ('오늘 수익' 기준이 바뀜) */
+  | { event: 'day'; day: string }
   /** 배당 입금·액면분할 반영 */
   | { event: 'corporate'; actions: { code: string; kind: 'dividend' | 'split'; value: number; qty: number }[] };
 

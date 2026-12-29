@@ -222,7 +222,7 @@ export async function collectPromptInput(template: AiTemplate, code: string | un
     const stock = await provider.getStock(code);
     if (!stock) throw new PromptError('종목을 찾을 수 없어요', 404);
     entries = all.filter((e) => e.order.code === stock.code);
-    const closed = buildClosedTrades(trading.repo.allFills(acc.id)).filter((t) => t.code === stock.code);
+    const closed = buildClosedTrades(trading.adjustedFills(acc.id)).filter((t) => t.code === stock.code);
     const position = trading.view().positions.find((p) => p.code === stock.code);
     const [quote] = await provider.getQuotes([stock.code]).catch(() => [] as Quote[]);
     input = { stock, closed, ...(position ? { position } : {}), ...(quote ? { quote } : {}) };

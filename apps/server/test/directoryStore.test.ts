@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { StockInfo } from '@stock/shared';
@@ -22,6 +22,16 @@ describe('종목 목록 저장', () => {
     await store2.load();
     expect(dir2.get('B')).toBeDefined();
     expect(store2.isStale()).toBe(false);
+  });
+
+  it('예전 형식 파일은 바로 쓰되 새로 받을 때가 된 걸로 봄', async () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'stocks-')), 'stocks.json');
+    writeFileSync(file, JSON.stringify({ updatedAt: 1_000, stocks: [s('A')] }));
+    const dir = new StockDirectory();
+    const store = new DirectoryStore({ directory: dir, file, fetchAll: async () => [], now: () => 2_000, maxAgeMs: 1_500 });
+    await store.load();
+    expect(dir.get('A')).toBeDefined();
+    expect(store.isStale()).toBe(true);
   });
 
   it('너무 적게 받으면 기존 목록 유지', async () => {

@@ -4,6 +4,7 @@ import {
   applyFill,
   evaluatePortfolio,
   isMarketOpen,
+  nextSessionCloseAt,
   quoteFx,
   roundMoney,
   sessionCloseAt,
@@ -30,6 +31,7 @@ import type {
 } from '@stock/shared';
 import type { DatabaseSync } from 'node:sqlite';
 import type { MarketDataProvider } from '../market/provider';
+import { adjustForSplits } from './corporate';
 import { transaction } from './db';
 import { TradingRepo, type AccountRow, type SnapshotRow } from './repo';
 
@@ -69,6 +71,13 @@ export function cleanNote(note: JournalNote): JournalNote {
   };
 }
 
+/** 종목 정보가 하나도 안 남은 보유 종목 (예전 버전에서 산 뒤 목록에서 빠진 경우) */
+function unknownStock(code: string, currency: Currency): StockInfo {
+  return currency === 'KRW'
+    ? { code, market: 'KR', exchange: 'KOSPI', nameKo: code, nameEn: '', currency }
+    : { code, market: 'US', exchange: 'NASDAQ', nameKo: code, nameEn: code, currency };
+}
+
 export interface TradingServiceOptions {
   db: DatabaseSync;
   provider: MarketDataProvider;
@@ -76,6 +85,9 @@ export interface TradingServiceOptions {
   now?: () => number;
   seedKrw?: number;
 }
+
+/** 시세·환율이 일부만 안 올 때, 하루 기록을 미루고 기다리는 시간. 지나면 마지막으로 확인된 값으로 기록 */
+const SNAPSHOT_WAIT_MS = 3 * 3_600_000;
 
 const EXPIRED = '장 마감까지 체결되지 않아 자동 취소됐어요';
 
@@ -95,6 +107,7 @@ export class TradingService {
   private timer: ReturnType<typeof setInterval> | undefined;
   private snapshotTimer: ReturnType<typeof setInterval> | undefined;
   private processing = false;
+  private snapshotWait: { day: string; since: number } | undefined;
 
   constructor(o: TradingServiceOptions) {
     this.repo = new TradingRepo(o.db);
@@ -112,6 +125,7 @@ export class TradingService {
   /** 미체결 주문 감시 시작 (3초마다) + 하루 자산 기록 (1분마다 확인) */
   start(intervalMs = 3_000): void {
     this.syncWatch();
+    void this.syncStocks().catch(() => undefined);
     this.timer ??= setInterval(() => void this.processOpenOrders().catch(() => undefined), intervalMs);
     void this.snapshotIfDue().catch(() => undefined);
     this.snapshotTimer ??= setInterval(() => void this.snapshotIfDue().catch(() => undefined), 60_000);
@@ -138,15 +152,27 @@ export class TradingService {
     return acc;
   }
 
-  /** 오늘 기록이 없으면 지금 자산으로 남김 (오전 7시 이후 첫 확인 때) */
+  /**
+   * 오늘 기록이 없으면 지금 자산으로 남김 (오전 7시 이후 첫 확인 때).
+   * 인터넷이 아직 안 붙어서 시세·환율을 못 받으면 틀린 값을 남기지 않고 다음 확인(1분 뒤)으로 미룸
+   */
   async snapshotIfDue(): Promise<SnapshotRow | undefined> {
     const acc = this.account();
     const day = dayKey(this.now());
     const existing = this.repo.snapshot(acc.id, day);
     if (existing) return existing;
     const v = await this.valueOf(acc);
+    if (!v.rateLive || v.missing.length > 0) {
+      if (this.snapshotWait?.day !== day) this.snapshotWait = { day, since: this.now() };
+      // 아무것도 못 받으면 계속 기다리고, 일부만 안 오면(시세가 끊긴 종목 등) 정해진 시간까지만 기다림
+      if (!v.anyLive || v.usdKrw === undefined || this.now() - this.snapshotWait.since < SNAPSHOT_WAIT_MS) return undefined;
+    }
+    this.snapshotWait = undefined;
+    if (v.usdKrw === undefined) return undefined;
     const snap: SnapshotRow = { day, totalKrw: v.totalKrw, stockKrw: v.stockValueKrw, cash: acc.cash, usdKrw: v.usdKrw, createdAt: this.now() };
     this.repo.insertSnapshot(acc.id, snap);
+    this.emit({ event: 'day', day });
+    void this.syncStocks().catch(() => undefined);
     return this.repo.snapshot(acc.id, day);
   }
 
@@ -159,6 +185,7 @@ export class TradingService {
     const positions = this.repo.positions(acc.id);
     const holds = this.repo.holds(acc.id);
     const pendingSell = this.repo.pendingSellQty(acc.id);
+    const last = this.repo.lastPrices();
     return {
       season: acc.season,
       seedKrw: acc.seedKrw,
@@ -170,6 +197,7 @@ export class TradingService {
       },
       positions: Object.values(positions),
       sellable: Object.fromEntries(Object.values(positions).map((p) => [p.code, Math.max(0, p.qty - (pendingSell[p.code] ?? 0))])),
+      lastPrices: Object.fromEntries(Object.keys(positions).flatMap((c) => (last[c] !== undefined ? [[c, last[c]]] : []))),
       realizedPnl: this.repo.realizedPnl(acc.id),
       openOrders: this.repo.openOrders(acc.id).length,
       ...(() => {
@@ -193,6 +221,12 @@ export class TradingService {
 
   fills(limit?: number, code?: string): Fill[] {
     return this.repo.fills(this.account().id, limit, code);
+  }
+
+  /** 시즌 전체 체결을 액면분할·병합 반영해서 환산 (통계·코치·업적용) */
+  adjustedFills(accountId: number): Fill[] {
+    const splits = this.repo.corporateActions(accountId).filter((a) => a.kind === 'split');
+    return adjustForSplits(this.repo.allFills(accountId), splits);
   }
 
   fxTrades(limit?: number): FxTrade[] {
@@ -236,9 +270,10 @@ export class TradingService {
   async placeOrder(input: PlaceOrderInput): Promise<{ order: Order; fill?: Fill }> {
     const stock = await this.provider.getStock(input.code);
     if (!stock) throw new TradingError('NOT_FOUND', '종목을 찾을 수 없어요', 404);
-    const quote = await this.quoteOf(stock.code);
+    const { quote, settle } = await this.quoteForOrder(stock, input);
 
     const acc = this.account();
+    const open = settle || this.isOpen(stock.market, quote);
     const ccy = stock.currency;
     const v = validateOrder(
       { stock, side: input.side, type: input.type, qty: input.qty, limitPrice: input.type === 'limit' ? input.limitPrice : undefined },
@@ -249,12 +284,17 @@ export class TradingService {
         pendingSellQty: this.repo.pendingSellQty(acc.id)[stock.code] ?? 0,
         pendingBuyAmount: this.repo.holds(acc.id)[ccy],
         config: this.config,
+        marketOpen: open,
       },
     );
     if (!v.ok) throw new TradingError(v.code, v.message);
 
     const now = this.now();
-    const open = this.isOpen(stock.market, quote);
+    if (!stock.unlisted) {
+      this.repo.saveStock(stock, now);
+      this.repo.saveLastPrice(stock.code, quote.price, now);
+      this.provider.keepStock?.(stock);
+    }
     const order: Order = {
       id: randomUUID(),
       code: stock.code,
@@ -267,7 +307,7 @@ export class TradingService {
       holdAmount: input.side === 'buy' ? v.estimate.total : 0,
       createdAt: now,
       updatedAt: now,
-      expiresAt: sessionCloseAt(stock.market, now),
+      expiresAt: open ? sessionCloseAt(stock.market, now) : nextSessionCloseAt(stock.market, now),
     };
     this.repo.insertOrder(acc.id, order);
     if (input.note) {
@@ -298,6 +338,7 @@ export class TradingService {
     const stock = await this.provider.getStock(o.code);
     if (!stock) throw new TradingError('NOT_FOUND', '종목을 찾을 수 없어요', 404);
     const quote = await this.quoteOf(o.code);
+    const open = this.isOpen(stock.market, quote);
     const acc = this.account();
     const qty = patch.qty ?? o.qty;
     const limitPrice = patch.limitPrice ?? o.limitPrice;
@@ -311,12 +352,13 @@ export class TradingService {
         pendingSellQty: this.repo.pendingSellQty(acc.id, o.id)[o.code] ?? 0,
         pendingBuyAmount: this.repo.holds(acc.id, o.id)[stock.currency],
         config: this.config,
+        marketOpen: open,
       },
     );
     if (!v.ok) throw new TradingError(v.code, v.message);
     this.repo.updateOrder(o.id, { qty, limitPrice, holdAmount: o.side === 'buy' ? v.estimate.total : 0 }, this.now());
 
-    if (o.status === 'pending' && this.isOpen(stock.market, quote)) {
+    if (o.status === 'pending' && open) {
       const fill = this.execute(o.id, quote, 'taker', stock);
       if (fill) return this.repo.order(o.id)!;
     }
@@ -346,7 +388,7 @@ export class TradingService {
         const fill = this.execute(o.id, quote, mode, stock, true);
         // 예약주문이 장 시작에 안 닿았으면 일반 대기 주문으로 (거부된 주문은 그대로 둠)
         if (!fill && this.repo.order(o.id)?.status === 'reserved') {
-          this.repo.updateOrder(o.id, { status: 'pending' }, this.now());
+          this.repo.updateOrder(o.id, { status: 'pending', expiresAt: sessionCloseAt(o.market, this.now()) }, this.now());
           this.emit({ event: 'order', order: this.repo.order(o.id)! });
         }
       }
@@ -386,7 +428,12 @@ export class TradingService {
   /** 지금 시즌 마감(최종 자산 기록) → 새 시즌 1,000만원으로 시작 */
   async reset(): Promise<AccountView> {
     const acc = this.account();
-    const finalKrw = (await this.valueOf(acc)).totalKrw;
+    const v = await this.valueOf(acc);
+    // 최종 자산은 나중에 못 고치니, 시세를 하나도 못 받을 땐 기록하지 않음
+    if (!v.anyLive && (v.holdings.length > 0 || acc.cash.USD > 0)) {
+      throw new TradingError('NO_QUOTE', '시세를 불러오지 못해 최종 자산을 계산할 수 없어요. 잠시 후 다시 시도해주세요', 503);
+    }
+    const finalKrw = v.totalKrw;
 
     const next = transaction(this.repo.db, () => {
       for (const o of this.repo.openOrders(acc.id)) this.repo.updateOrder(o.id, { status: 'cancelled', reason: '계좌 리셋으로 취소됐어요' }, this.now());
@@ -400,7 +447,6 @@ export class TradingService {
 
   // ── 내부 ──────────────────────────────────────────────
 
-  /** 지금 시세로 계좌 평가 (원화 환산) */
   /** 배당·분할 반영을 화면에 알림 */
   notifyCorporate(actions: { code: string; kind: 'dividend' | 'split'; value: number; qty: number }[]): void {
     this.emit({ event: 'corporate', actions: actions.map(({ code, kind, value, qty }) => ({ code, kind, value, qty })) });
@@ -411,15 +457,52 @@ export class TradingService {
     return this.valueOf(this.account());
   }
 
+  /**
+   * 지금 시세로 계좌 평가 (원화 환산). 시세가 없는 종목은 마지막으로 확인된 가격, 환율은 마지막 기록으로 대신함.
+   * missing: 목록에는 있는데 지금 시세를 못 받은 종목 / rateLive: 환율을 지금 받았는지 / anyLive: 하나라도 받았는지
+   */
   private async valueOf(acc: AccountRow) {
     const positions = this.repo.positions(acc.id);
     const codes = Object.keys(positions);
     const [quotes, usdKrw] = await Promise.all([
       codes.length ? this.provider.getQuotes(codes) : Promise.resolve([] as Quote[]),
-      this.provider.getUsdKrw().catch(() => 1_400),
+      this.provider.getUsdKrw().catch(() => undefined),
     ]);
-    const ev = evaluatePortfolio({ cash: acc.cash, positions }, Object.fromEntries(quotes.map((q) => [q.code, q])), usdKrw);
-    return { ...ev, usdKrw };
+    const now = this.now();
+    for (const q of quotes) this.repo.saveLastPrice(q.code, q.price, now);
+    const prices: Record<string, { price: number }> = Object.fromEntries(Object.entries(this.repo.lastPrices()).map(([c, price]) => [c, { price }]));
+    for (const q of quotes) prices[q.code] = q;
+
+    const rate = usdKrw ?? this.repo.snapshots(acc.id).filter((s) => s.usdKrw > 0).at(-1)?.usdKrw;
+    const got = new Set(quotes.map((q) => q.code));
+    const listed = await Promise.all(codes.filter((c) => !got.has(c)).map((c) => this.provider.getStock(c)));
+    return {
+      ...evaluatePortfolio({ cash: acc.cash, positions }, prices, rate ?? 1_400),
+      usdKrw: rate,
+      rateLive: usdKrw !== undefined,
+      missing: listed.flatMap((s) => (s && !s.unlisted ? [s.code] : [])),
+      anyLive: usdKrw !== undefined || got.size > 0,
+    };
+  }
+
+  /** 거래한 종목을 시세 쪽에 등록하고 최신 정보를 저장 (목록에서 빠져도 이름·매도가 되게) */
+  async syncStocks(): Promise<void> {
+    const acc = this.account();
+    const known = new Map(this.repo.knownStocks().map((s) => [s.code, s]));
+    const positions = this.repo.positions(acc.id);
+    const codes = new Set([...known.keys(), ...Object.keys(positions), ...this.repo.allFills(acc.id).map((f) => f.code), ...this.openOrders().map((o) => o.code)]);
+    for (const code of codes) {
+      const stock = await this.provider.getStock(code);
+      if (stock && !stock.unlisted) {
+        this.repo.saveStock(stock, this.now());
+        this.provider.keepStock?.(stock);
+        continue;
+      }
+      const saved = known.get(code) ?? (positions[code] ? unknownStock(code, positions[code].currency) : undefined);
+      if (!saved) continue;
+      if (!known.has(code)) this.repo.saveStock(saved, this.now());
+      this.provider.keepStock?.(saved);
+    }
   }
 
   /** 장이 열렸는지: 우리 일정표 + 시세 소스가 알려주는 장 상태 (예상 못 한 휴장 대비) */
@@ -431,6 +514,20 @@ export class TradingService {
     const [quote] = await this.provider.getQuotes([code]);
     if (!quote) throw new TradingError('NO_QUOTE', '시세를 불러오지 못했어요. 잠시 후 다시 시도해주세요', 503);
     return quote;
+  }
+
+  /**
+   * 주문에 쓸 시세. 목록에서 빠지고 시세도 끊긴 보유 종목(상장폐지·종목코드 변경)은
+   * 마지막으로 확인된 가격으로 바로 정리할 수 있게 함 (settle)
+   */
+  private async quoteForOrder(stock: StockInfo, input: PlaceOrderInput): Promise<{ quote: Quote; settle: boolean }> {
+    const [quote] = await this.provider.getQuotes([stock.code]);
+    if (quote) return { quote, settle: false };
+    const position = this.repo.positions(this.account().id)[stock.code];
+    if (!stock.unlisted || input.side !== 'sell' || !position) return { quote: await this.quoteOf(stock.code), settle: false };
+    if (input.type !== 'market') throw new TradingError('NO_QUOTE', '시세가 끊긴 종목은 시장가로만 팔 수 있어요');
+    const price = this.repo.lastPrices()[stock.code] ?? position.avgPrice;
+    return { quote: { code: stock.code, price, prevClose: price, bid: price, volume: 0, change: 0, changeRate: 0, timestamp: this.now() }, settle: true };
   }
 
   private ownOpenOrder(id: string): Order {
@@ -445,7 +542,7 @@ export class TradingService {
     const result = transaction<{ fill: Fill } | { rejected: Order } | null>(this.repo.db, () => {
       const order = this.repo.order(orderId);
       if (!order || (order.status !== 'pending' && order.status !== 'reserved')) return null;
-      const fill = tryFill({ order, quote, marketOpen: true, mode, now: this.now(), config: this.config });
+      const fill = tryFill({ order, quote, marketOpen: true, mode, now: this.now(), config: this.config, kind: stock?.kind });
       if (!fill) return null;
 
       const acc = this.repo.account(order.accountId)!;

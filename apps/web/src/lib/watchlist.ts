@@ -1,5 +1,6 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import { api, type WatchlistData } from './api';
+import { live } from './live';
 import { toast } from './toast';
 
 /** 관심종목 그룹 (서버 저장 → 웹·앱 어디서나 같음) */
@@ -49,6 +50,7 @@ class WatchStore {
 }
 
 export const watchStore = new WatchStore();
+live.onReconnect(() => void watchStore.refresh());
 
 /** 서버 요청 → 결과로 목록 갱신, 실패하면 토스트 */
 export async function watchAction(fn: () => Promise<WatchlistData>, done?: string): Promise<boolean> {

@@ -5,9 +5,9 @@ import { useLiveQuote } from '../lib/live';
 import { StockLogo } from './StockRow';
 
 /** 보유 종목 한 줄: 평가금액 + 수익률 */
-export function HoldingRow({ position, stock }: { position: Position; stock?: StockInfo }) {
+export function HoldingRow({ position, stock, lastPrice }: { position: Position; stock?: StockInfo; lastPrice?: number }) {
   const quote = useLiveQuote(position.code);
-  const price = quote?.price ?? position.avgPrice;
+  const price = quote?.price ?? lastPrice ?? position.avgPrice;
   const value = price * position.qty;
   const pnl = (price - position.avgPrice) * position.qty;
   const rate = position.avgPrice > 0 ? (price - position.avgPrice) / position.avgPrice : 0;

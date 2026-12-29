@@ -13,6 +13,7 @@ import {
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../lib/api';
 import { formatPrice } from '../lib/format';
+import { useReconnects } from '../lib/live';
 import { useStored } from '../lib/storage';
 
 const UP = '#f04452';
@@ -112,6 +113,7 @@ export function Chart({ code, currency, interval, quote, dark }: Props) {
   const rsiSeries = useRef<ISeriesApi<'Line'> | null>(null);
   const candles = useRef<Candle[]>([]);
   const [error, setError] = useState<string>();
+  const reconnects = useReconnects();
   const [rsiNow, setRsiNow] = useState<number>();
   const [ind, setInd] = useStored<Indicators>('chart.indicators', { bb: false, rsi: false });
 
@@ -236,7 +238,7 @@ export function Chart({ code, currency, interval, quote, dark }: Props) {
     return () => {
       alive = false;
     };
-  }, [code, interval, currency]);
+  }, [code, interval, currency, reconnects]);
 
   // 실시간 반영: 마지막 봉 갱신 (분봉은 시간이 넘어가면 새 봉) + 보조지표 마지막 값
   useEffect(() => {

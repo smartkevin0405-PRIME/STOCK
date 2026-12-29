@@ -69,3 +69,21 @@ describe('주문 유효 시간 (당일 주문)', () => {
     expect(sessionCloseAt('US', t('2026-11-03T03:00:00Z'))).toBe(t('2026-11-03T21:00:00Z'));
   });
 });
+
+describe('미국 조기 폐장일 (13:00 마감)', () => {
+  it('추수감사절 다음 날은 13:00 이후 닫힘', () => {
+    expect(getMarketStatus('US', t('2026-11-27T17:59:00Z'))).toMatchObject({ state: 'open', closeAt: t('2026-11-27T18:00:00Z') });
+    expect(isMarketOpen('US', t('2026-11-27T18:00:00Z'))).toBe(false);
+  });
+
+  it('폐장 뒤 주문은 다음 장 마감까지', async () => {
+    const { nextSessionCloseAt, sessionCloseAt } = await import('../src');
+    expect(sessionCloseAt('US', t('2026-11-27T19:00:00Z'))).toBe(t('2026-11-30T21:00:00Z'));
+    expect(nextSessionCloseAt('US', t('2026-11-27T19:00:00Z'))).toBe(t('2026-11-30T21:00:00Z'));
+  });
+
+  it('일정표에 없는 휴장: 장중 시각이어도 다음 장 마감까지', async () => {
+    const { nextSessionCloseAt } = await import('../src');
+    expect(nextSessionCloseAt('KR', t('2026-11-03T01:00:00Z'))).toBe(t('2026-11-04T06:30:00Z'));
+  });
+});

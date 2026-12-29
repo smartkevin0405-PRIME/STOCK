@@ -28,6 +28,7 @@ export const MOCK_STOCKS: MockStock[] = [
   kr('196170', 'KOSDAQ', '알테오젠', 'Alteogen', 365_000, 0.035),
   kr('028300', 'KOSDAQ', 'HLB', 'HLB', 58_000, 0.04),
   kr('263750', 'KOSDAQ', '펄어비스', 'Pearl Abyss', 31_000, 0.03),
+  { ...kr('069500', 'KOSPI', 'KODEX 200', 'KODEX 200', 36_485, 0.01), kind: 'etf' },
   us('AAPL', 'NASDAQ', '애플', 'Apple Inc.', 228),
   us('MSFT', 'NASDAQ', '마이크로소프트', 'Microsoft', 425),
   us('NVDA', 'NASDAQ', '엔비디아', 'NVIDIA', 142, 0.03),

@@ -22,7 +22,28 @@ permissions:
   contents: write
 
 jobs:
+  # 테스트가 통과해야 묶음을 만듦. 윈도우 노트북 서버도 쓰니까 윈도우에서도 확인
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+
   bundle:
+    needs: test
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

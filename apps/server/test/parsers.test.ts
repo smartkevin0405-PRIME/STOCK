@@ -40,6 +40,11 @@ describe('네이버', () => {
     });
   });
 
+  it('종목 목록: ETF 구분', () => {
+    const x = { itemCode: '069500', stockName: 'KODEX 200', stockEndType: 'etf' };
+    expect(parseNaverStock(x, 'KR', 'KOSPI')).toMatchObject({ code: '069500', kind: 'etf' });
+  });
+
   it('종목 목록: 미국 (한글명, "BRK B" → BRK.B)', () => {
     const stocks = fx('naver-list-nyse.json').stocks.map((x: never) => parseNaverStock(x, 'US', 'NYSE'));
     expect(stocks).toContainEqual(expect.objectContaining({ code: 'BRK.B', naverCode: 'BRKb', nameKo: '버크셔 해서웨이 Class B' }));

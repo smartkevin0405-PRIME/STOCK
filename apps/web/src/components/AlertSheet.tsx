@@ -13,7 +13,7 @@ import { Segmented } from './Layout';
 function defaultValue(kind: AlertKind, stock: StockInfo, quote: Quote): string {
   if (kind === 'rise' || kind === 'fall') return '5';
   const raw = quote.price * (kind === 'above' ? 1.05 : 0.95);
-  return formatNumberInput(String(roundToTick(stock.market, raw, kind === 'above' ? 'up' : 'down')));
+  return formatNumberInput(String(roundToTick(stock.market, raw, kind === 'above' ? 'up' : 'down', stock.kind)));
 }
 
 /** 종목 화면에서 가격 알림 추가 + 이 종목 알림 목록 */

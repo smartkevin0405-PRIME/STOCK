@@ -1,7 +1,7 @@
 import type { Market } from '@stock/shared';
 
 // 휴장일 (현지 날짜 기준). 주말은 자동 처리되니 평일 휴장일만.
-// 반일장(미국 추수감사절 다음 날·크리스마스 이브 등)은 정규장으로 취급 (MVP 단순화).
+// 미국 조기 폐장일(반일장)은 아래 EARLY_CLOSES에 따로.
 //
 // 검증 (2026-11 기준)
 // - KR 2026: 한국거래소 휴장 공지와 대조. 제헌절(7/17)은 2026년부터 공휴일 재지정 → 휴장.
@@ -65,5 +65,16 @@ export const HOLIDAYS: Record<Market, ReadonlySet<string>> = {
     '2027-11-25', // Thanksgiving
     '2027-12-24', // Christmas (12/25 토 → 금요일 대체)
     // 2028-01-01이 토요일이지만 NYSE는 2027-12-31(금)을 쉬지 않음
+  ]),
+};
+
+/** 조기 폐장일의 현지 마감 시각 [시, 분]. 미국은 뉴욕 13:00 */
+export const EARLY_CLOSES: Record<Market, ReadonlyMap<string, readonly [number, number]>> = {
+  KR: new Map(),
+  US: new Map([
+    ['2026-11-27', [13, 0]], // 추수감사절 다음 날
+    ['2026-12-24', [13, 0]], // 크리스마스 이브
+    ['2027-11-26', [13, 0]], // 추수감사절 다음 날
+    // 2027-12-24는 대체 휴장이라 조기 폐장 없음
   ]),
 };

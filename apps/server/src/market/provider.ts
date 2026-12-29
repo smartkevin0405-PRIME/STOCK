@@ -12,6 +12,8 @@ export interface MarketDataProvider {
   status(): DataStatus;
   listStocks(): Promise<StockInfo[]>;
   getStock(code: string): Promise<StockInfo | undefined>;
+  /** 거래한 종목 등록: 전체 목록이 바뀌어 빠져도 계속 찾을 수 있게 (빠지면 unlisted 표시) */
+  keepStock?(stock: StockInfo): void;
   getQuotes(codes: string[]): Promise<Quote[]>;
   getCandles(code: string, interval: CandleInterval, limit: number): Promise<Candle[]>;
   getIndices(): Promise<IndexQuote[]>;

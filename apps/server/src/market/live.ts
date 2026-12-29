@@ -47,7 +47,8 @@ const CANDLE_TTL: Record<CandleInterval, number> = {
 export class LiveProvider implements MarketDataProvider {
   readonly name = 'live';
   private readonly quotes = new Map<string, Cached<Quote>>();
-  private readonly candles = new Map<string, Cached<Candle[]>>();
+  /** limit: 몇 개를 달라고 해서 받은 건지 (원래 봉이 적은 종목을 매번 다시 받지 않게) */
+  private readonly candles = new Map<string, Cached<Candle[]> & { limit: number }>();
   private readonly listeners = new Set<(q: Quote) => void>();
   private readonly watchers = new Map<string, Set<string>>();
   private indices: Cached<IndexQuote[]> | undefined;
@@ -112,6 +113,10 @@ export class LiveProvider implements MarketDataProvider {
     return this.opts.directory.get(code);
   }
 
+  keepStock(stock: StockInfo): void {
+    this.opts.directory.keep(stock);
+  }
+
   async getQuotes(codes: string[]): Promise<Quote[]> {
     const now = this.o.now();
     const stale = codes.filter((c) => {
@@ -131,10 +136,10 @@ export class LiveProvider implements MarketDataProvider {
     const key = `${code}:${interval}`;
     const hit = this.candles.get(key);
     const now = this.o.now();
-    if (hit && now - hit.at < CANDLE_TTL[interval] && hit.value.length >= limit) return hit.value.slice(-limit);
+    if (hit && now - hit.at < CANDLE_TTL[interval] && hit.limit >= limit) return hit.value.slice(-limit);
     try {
       const value = await this.opts.sources[stock.market].fetchCandles(stock, interval, limit);
-      this.candles.set(key, { value, at: now });
+      this.candles.set(key, { value, at: now, limit });
       return value.slice(-limit);
     } catch (e) {
       if (hit) return hit.value.slice(-limit);

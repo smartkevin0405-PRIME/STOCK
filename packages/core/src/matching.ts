@@ -1,4 +1,4 @@
-import type { Fill, Market, Order, Quote } from '@stock/shared';
+import type { Fill, Market, Order, Quote, StockKind } from '@stock/shared';
 import { currencyOf } from '@stock/shared';
 import type { TradingConfig } from './config';
 import { DEFAULT_CONFIG } from './config';
@@ -16,14 +16,15 @@ export function marketFillPrice(
   side: Order['side'],
   quote: Quote,
   config: TradingConfig = DEFAULT_CONFIG,
+  kind?: StockKind,
 ): number {
   if (side === 'buy' && quote.ask) return quote.ask;
   if (side === 'sell' && quote.bid) return quote.bid;
 
   const raw = quote.price * (side === 'buy' ? 1 + config.slippageRate : 1 - config.slippageRate);
-  let price = roundToTick(market, raw, side === 'buy' ? 'up' : 'down');
+  let price = roundToTick(market, raw, side === 'buy' ? 'up' : 'down', kind);
 
-  const limits = priceLimits(market, quote.prevClose, config.krPriceLimitRate);
+  const limits = priceLimits(market, quote.prevClose, config.krPriceLimitRate, kind);
   if (limits) price = Math.min(limits.upper, Math.max(limits.lower, price));
   return price;
 }
@@ -42,15 +43,17 @@ export interface TryFillInput {
   mode: FillMode;
   now?: number;
   config?: TradingConfig;
+  /** ETF·ETN이면 호가단위·세금이 다름 */
+  kind?: StockKind;
 }
 
 /** 체결 조건을 만족하면 Fill, 아니면 null (전량 체결만, 부분 체결 없음) */
-export function tryFill({ order, quote, marketOpen, mode, now = Date.now(), config = DEFAULT_CONFIG }: TryFillInput): Fill | null {
+export function tryFill({ order, quote, marketOpen, mode, now = Date.now(), config = DEFAULT_CONFIG, kind }: TryFillInput): Fill | null {
   if (!marketOpen) return null;
   if (order.status !== 'pending' && order.status !== 'reserved') return null;
 
   const market = order.market;
-  const takerPrice = marketFillPrice(market, order.side, quote, config);
+  const takerPrice = marketFillPrice(market, order.side, quote, config, kind);
   let price: number;
 
   if (order.type === 'market') {
@@ -69,7 +72,7 @@ export function tryFill({ order, quote, marketOpen, mode, now = Date.now(), conf
 
   const currency = currencyOf(market);
   const amount = roundMoney(price * order.qty, currency, 'round');
-  const { commission, tax } = calcCosts(market, order.side, amount, config);
+  const { commission, tax } = calcCosts(market, order.side, amount, config, kind);
 
   return {
     orderId: order.id,

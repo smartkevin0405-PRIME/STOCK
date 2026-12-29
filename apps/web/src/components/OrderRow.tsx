@@ -41,8 +41,8 @@ export function OrderRow({ order, stock, onChanged }: { order: Order; stock?: St
 
   const price = parseNumberInput(priceText);
   const step = (dir: 1 | -1) => {
-    const t = dir > 0 ? tickSize(order.market, price) : tickSize(order.market, price - 1e-9);
-    setPriceText(formatNumberInput(String(roundToTick(order.market, price + dir * t, 'nearest'))));
+    const t = dir > 0 ? tickSize(order.market, price, stock?.kind) : tickSize(order.market, price - 1e-9, stock?.kind);
+    setPriceText(formatNumberInput(String(roundToTick(order.market, price + dir * t, 'nearest', stock?.kind))));
   };
 
   return (

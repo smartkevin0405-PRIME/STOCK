@@ -3,13 +3,14 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildApp } from './app';
 import { AuthService } from './auth';
+import { BackupService, backupFromEnv } from './backup';
 import { StockDirectory } from './market/directory';
 import { DirectoryStore } from './market/directoryStore';
 import { LiveExtras } from './market/extras';
 import { LiveProvider } from './market/live';
 import { MockProvider } from './market/mock';
 import { SEED_STOCKS } from './market/mockStocks';
-import { NaverSource, fetchNaverDirectory, fetchNaverRankings } from './market/naver';
+import { NaverSource, fetchNaverDirectory, fetchNaverRankings, fetchNaverUsEtfs } from './market/naver';
 import type { MarketDataProvider } from './market/provider';
 import { AchievementService } from './trading/achievements';
 import { ReplayStore } from './replay/store';
@@ -43,7 +44,15 @@ if (mode === 'mock') {
   store = new DirectoryStore({
     directory,
     file: join(dataDir, 'stocks.json'),
-    fetchAll: () => fetchNaverDirectory(),
+    fetchAll: async () => {
+      const stocks = await fetchNaverDirectory();
+      // ETF 목록만 막혀도 주식 목록은 갱신되게, 그땐 가지고 있던 ETF를 그대로 씀
+      const etfs = await fetchNaverUsEtfs().catch((e: Error) => {
+        console.log(`[stocks] 미국 ETF 목록 실패: ${e.message}`);
+        return directory.list().filter((s) => s.market === 'US' && s.kind === 'etf');
+      });
+      return [...stocks, ...etfs];
+    },
     minCount: 1_000,
     log: (m) => console.log(`[stocks] ${m}`),
   });
@@ -76,6 +85,9 @@ const corporate = mode === 'mock' ? undefined : new CorporateActions(trading, pr
 const runCorporate = () => void corporate?.run().catch((e: Error) => console.log(`[corporate] ${e.message}`));
 runCorporate();
 const corporateTimer = setInterval(runCorporate, 6 * 3_600_000);
+// 자동 백업: 하루 한 번 DATA_DIR/backups (BACKUP_DIR로 변경, BACKUP=off로 끔). 가짜 시세 계좌는 백업 안 함
+const backup: BackupService | undefined = mode === 'mock' ? undefined : backupFromEnv(db, dataDir);
+backup?.start();
 // 폰 푸시 키: 처음 실행 때 만들어 DATA_DIR/vapid.json에 저장 (환경변수 VAPID_PUBLIC_KEY/PRIVATE_KEY로 지정 가능)
 const vapid = loadVapidKeys(join(dataDir, 'vapid.json'));
 // 푸시 서비스가 문제 있을 때 연락할 주소 (배포할 때 본인 주소로 바꾸기)
@@ -102,6 +114,7 @@ const app = await buildApp({
   replay: new ReplayStore(db),
   orderBook,
   ai,
+  backup,
   auth,
   webDir: existsSync(join(webDir, 'index.html')) ? webDir : undefined,
   trustProxy: process.env.TRUST_PROXY === '1',
@@ -113,6 +126,7 @@ await app.listen({ port, host });
 const shutdown = async () => {
   clearInterval(corporateTimer);
   trading.stop();
+  backup?.stop();
   provider.stop();
   store?.stop();
   await app.close();

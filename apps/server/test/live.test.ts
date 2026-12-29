@@ -100,6 +100,21 @@ describe('소스 자동 전환', () => {
     expect(q?.price).toBe(200); // 네이버가 시세에서는 여전히 1순위
   });
 
+  it('분봉이 모자라면 더 오래된 봉을 다음 소스에서 채우고, 일봉은 그대로', async () => {
+    const bar = (time: number, close: number): Candle => ({ time, open: close, high: close, low: close, close, volume: 1 });
+    const naver = new FakeSource('naver');
+    const yahoo = new FakeSource('yahoo');
+    naver.fetchCandles = async () => [bar(30, 3), bar(40, 4)];
+    yahoo.fetchCandles = async () => [bar(10, 91), bar(20, 92), bar(30, 93), bar(40, 94)];
+    const src = new FallbackSource([naver, yahoo]);
+    expect((await src.fetchCandles(SAMSUNG, '60m', 10)).map((c) => c.close)).toEqual([91, 92, 3, 4]);
+    expect((await src.fetchCandles(SAMSUNG, '60m', 3)).map((c) => c.close)).toEqual([92, 3, 4]);
+    expect(await src.fetchCandles(SAMSUNG, '1d', 10)).toHaveLength(2);
+    yahoo.failing = true;
+    yahoo.fetchCandles = async () => Promise.reject(new Error('down'));
+    expect(await src.fetchCandles(SAMSUNG, '60m', 10)).toHaveLength(2);
+  });
+
   it('전부 실패하면 에러 + 상태 표시', async () => {
     const a = new FakeSource('a');
     a.failing = true;
