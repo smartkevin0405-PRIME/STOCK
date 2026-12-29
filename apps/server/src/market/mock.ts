@@ -159,7 +159,7 @@ export class MockProvider implements MarketDataProvider {
     const s = this.series.get(code);
     if (!s) return [];
     return syntheticDaily(`${code}:${from}`, s.prevClose, s.volatility, from, to, (p) =>
-      roundToTick(s.stock.market, Math.max(p, s.stock.market === 'US' ? 0.01 : 1), 'nearest'),
+      roundToTick(s.stock.market, Math.max(p, s.stock.market === 'US' ? 0.01 : 1), 'nearest', s.stock.kind),
     );
   }
 
@@ -200,7 +200,7 @@ export class MockProvider implements MarketDataProvider {
     const { basePrice, volatility, ...stock } = def;
     const market = stock.market;
     const rng = mulberry32(seedOf(stock.code));
-    const tick = (p: number) => roundToTick(market, Math.max(p, market === 'US' ? 0.01 : 1), 'nearest');
+    const tick = (p: number) => roundToTick(market, Math.max(p, market === 'US' ? 0.01 : 1), 'nearest', stock.kind);
 
     // 오늘 이전 평일 HISTORY_DAYS일, 마지막 종가가 기준가가 되도록 거꾸로 생성
     const nowMs = this.now();
@@ -251,8 +251,8 @@ export class MockProvider implements MarketDataProvider {
 
   private clampPrice(s: Series, raw: number): number {
     const market = s.stock.market;
-    let p = roundToTick(market, Math.max(raw, market === 'US' ? 0.0001 : 1), 'nearest');
-    const limits = priceLimits(market, s.prevClose);
+    let p = roundToTick(market, Math.max(raw, market === 'US' ? 0.0001 : 1), 'nearest', s.stock.kind);
+    const limits = priceLimits(market, s.prevClose, undefined, s.stock.kind);
     if (limits) p = Math.min(limits.upper, Math.max(limits.lower, p));
     return p;
   }

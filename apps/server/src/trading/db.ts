@@ -186,6 +186,16 @@ const MIGRATIONS: string[] = [
     updated_at INTEGER NOT NULL
   );
   `,
+  // v11: 거래한 종목 정보 + 마지막 가격 (전체 종목 목록에서 빠져도 이름을 보여주고 팔 수 있게)
+  `
+  CREATE TABLE known_stocks (
+    code TEXT PRIMARY KEY,
+    info TEXT NOT NULL,
+    last_price REAL,
+    last_price_at INTEGER,
+    updated_at INTEGER NOT NULL
+  );
+  `,
 ];
 
 /** DB 열기 + 스키마 맞추기. ':memory:'는 테스트용 */

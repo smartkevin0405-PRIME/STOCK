@@ -4,6 +4,9 @@ import { roundMoney } from './money';
 
 const DAY_MS = 86_400_000;
 
+/** 분할·병합을 환산하면 수량에 소수점 오차가 생겨서, 이보다 작은 차이는 같은 수량으로 봄 */
+export const QTY_EPS = 1e-6;
+
 /** 매도 체결 1건 = 청산 거래 1건 (분할 매도면 여러 건) */
 export interface ClosedTrade {
   code: string;
@@ -74,9 +77,9 @@ export function buildClosedTrades(fills: readonly Fill[]): ClosedTrade[] {
       continue;
     }
 
-    if (p.qty < f.qty) throw new Error(`보유 수량보다 많이 팔 수 없어요: ${f.code}`);
+    if (p.qty < f.qty - QTY_EPS) throw new Error(`보유 수량보다 많이 팔 수 없어요: ${f.code}`);
 
-    const share = f.qty / p.qty;
+    const share = Math.min(1, f.qty / p.qty);
     const cost = p.cost * share;
     const buyFee = p.buyFee * share;
     const entryPrice = p.cost / p.qty;
@@ -85,13 +88,13 @@ export function buildClosedTrades(fills: readonly Fill[]): ClosedTrade[] {
     let remaining = f.qty;
     let weighted = 0;
     const openedAt = p.lots[0]!.time;
-    while (remaining > 0) {
+    while (remaining > QTY_EPS && p.lots.length) {
       const lot = p.lots[0]!;
       const used = Math.min(lot.qty, remaining);
       weighted += used * (f.executedAt - lot.time);
       lot.qty -= used;
       remaining -= used;
-      if (lot.qty === 0) p.lots.shift();
+      if (lot.qty <= QTY_EPS) p.lots.shift();
     }
 
     const pnl = roundMoney(f.amount - cost - buyFee - f.commission - f.tax, f.currency, 'round');
@@ -112,8 +115,9 @@ export function buildClosedTrades(fills: readonly Fill[]): ClosedTrade[] {
     });
 
     p.qty -= f.qty;
-    if (p.qty === 0) {
+    if (p.qty <= QTY_EPS) {
       // 다 팔았으면 소수점 오차 없이 초기화
+      p.qty = 0;
       p.cost = 0;
       p.buyFee = 0;
       p.lots = [];

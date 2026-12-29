@@ -150,6 +150,7 @@ export const api = {
   coach: () => get<CoachView>('/api/coach'),
   settings: () => get<{ stopLossRate: number | null }>('/api/settings'),
   saveSettings: (s: { stopLossRate: number | null }) => send<{ stopLossRate: number | null }>('PUT', '/api/settings', s),
+  backup: () => get<{ enabled: boolean; dir?: string; lastAt?: number; count?: number; error?: string }>('/api/backup'),
   fcmInfo: () => get<{ enabled: boolean; devices: number }>('/api/push/fcm'),
   fcmRegister: (token: string) => send<{ devices: number }>('POST', '/api/push/fcm', { token }),
   fcmUnregister: (token: string) => send<{ devices: number }>('POST', '/api/push/fcm/unregister', { token }),

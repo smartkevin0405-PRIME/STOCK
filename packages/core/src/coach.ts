@@ -1,7 +1,7 @@
 // 규칙 기반 코치: 매매 기록을 규칙으로 분석해서 습관을 짚어줌 — 순수 함수
 // 투자 조언이 아니라 "내 기록이 이렇다"를 보여주는 것. 특정 종목 매수/매도 추천은 하지 않음.
 import type { Fill, Market } from '@stock/shared';
-import { buildClosedTrades, krwConverter, sortFills } from './stats';
+import { QTY_EPS, buildClosedTrades, krwConverter, sortFills } from './stats';
 
 /** 코치 분석용 체결. Fill에 체결 당시 정보를 덧붙임 */
 export interface CoachFill extends Fill {
@@ -201,14 +201,14 @@ export function closedBuyLots(fills: readonly CoachFill[]): ClosedLot[] {
     }
     let remaining = f.qty;
     const sellCostPerShare = (f.commission + f.tax) / f.qty;
-    while (remaining > 0) {
+    while (remaining > QTY_EPS) {
       const lot = q[0];
       if (!lot) throw new Error(`보유 수량보다 많이 팔 수 없어요: ${f.code}`);
       const used = Math.min(lot.remaining, remaining);
       lot.pnl += (f.price - lot.buy.price) * used - sellCostPerShare * used;
       lot.remaining -= used;
       remaining -= used;
-      if (lot.remaining === 0) {
+      if (lot.remaining <= QTY_EPS) {
         q.shift();
         done.push({ buy: lot.buy, pnl: lot.pnl, pnlRate: lot.pnl / lot.buy.amount });
       }
@@ -298,12 +298,12 @@ export function checkAveragingDown(fills: readonly CoachFill[], options: CoachOp
       c.pnl -= f.commission;
       continue;
     }
-    if (c.qty < f.qty) throw new Error(`보유 수량보다 많이 팔 수 없어요: ${f.code}`);
+    if (c.qty < f.qty - QTY_EPS) throw new Error(`보유 수량보다 많이 팔 수 없어요: ${f.code}`);
     const cost = (c.cost / c.qty) * f.qty;
     c.pnl += f.amount - cost - f.commission - f.tax;
     c.qty -= f.qty;
     c.cost -= cost;
-    if (c.qty === 0) {
+    if (c.qty <= QTY_EPS) {
       (c.averagedDown ? withAD : without).push(c.pnl / c.invested);
       cycles.delete(f.code);
     }

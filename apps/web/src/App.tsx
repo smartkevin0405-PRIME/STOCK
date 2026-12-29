@@ -1,11 +1,13 @@
-import { Suspense, lazy, useEffect, type ComponentType } from 'react';
+import { useEffect } from 'react';
 import { HashRouter, Route, Routes, useLocation } from 'react-router';
 import { TabBar } from './components/Layout';
+import { ErrorBoundary } from './components/ScreenError';
 import { Toaster } from './components/Toaster';
 import { handleAchievement } from './lib/achievements';
 import { describeAlert } from './lib/alerts';
 import { api } from './lib/api';
-import { initAuth, useAuthState } from './lib/auth';
+import { getAuthState, initAuth, useAuthState } from './lib/auth';
+import { lazyPage as page, preloadPages } from './lib/lazyPage';
 import { live } from './lib/live';
 import { initNative } from './lib/native';
 import { handleAccountEvent } from './lib/notify';
@@ -18,8 +20,6 @@ import { Login } from './pages/Login';
 import { ServerSetupFirst } from './pages/ServerSetup';
 
 // 홈 말고는 그 화면을 열 때 내려받음 (첫 화면을 빨리 띄우려고)
-const page = <K extends string>(load: () => Promise<Record<K, ComponentType>>, name: K) =>
-  lazy(() => load().then((m) => ({ default: m[name] })));
 const Achievements = page(() => import('./pages/Achievements'), 'Achievements');
 const Alerts = page(() => import('./pages/Alerts'), 'Alerts');
 const Discover = page(() => import('./pages/Discover'), 'Discover');
@@ -49,6 +49,7 @@ function Shell() {
     live.connect();
     registerServiceWorker();
     void initNative();
+    preloadPages();
   }, []);
   useEffect(() => {
     window.scrollTo(0, 0);
@@ -56,7 +57,7 @@ function Shell() {
 
   return (
     <>
-      <Suspense fallback={<div className="p-8 text-center text-sm text-sub">불러오는 중…</div>}>
+      <ErrorBoundary resetKey={pathname}>
       <Routes>
         <Route path="/" element={<Home />} />
         <Route path="/watchlist" element={<Watchlist />} />
@@ -74,7 +75,7 @@ function Shell() {
         <Route path="/server" element={<ServerSetup />} />
         <Route path="/settings" element={<Settings />} />
       </Routes>
-      </Suspense>
+      </ErrorBoundary>
       {showTabs && <TabBar />}
       <Toaster />
     </>
@@ -89,10 +90,23 @@ export function App() {
   const auth = useAuthState();
   useEffect(() => {
     if (setup) return;
-    api.health().then(
-      (h) => initAuth(!!h.auth),
-      () => initAuth(false),
-    );
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let alive = true;
+    // 서버가 꺼져 있으면 일단 앱을 보여주고, 켜질 때까지 확인해서 로그인이 필요한지 정함
+    const check = () =>
+      void api.health().then(
+        (h) => alive && initAuth(!!h.auth),
+        () => {
+          if (!alive) return;
+          if (getAuthState() === 'checking') initAuth(false);
+          timer = setTimeout(check, 3_000);
+        },
+      );
+    check();
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
   }, [setup]);
   if (setup) return <ServerSetupFirst />;
   if (auth === 'checking') return null;

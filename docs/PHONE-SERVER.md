@@ -114,7 +114,10 @@ cp ~/storage/downloads/파일이름.json ~/stock/data/firebase.json && chmod 600
 - 폰을 재부팅하면 Termux:Boot이 20초쯤 뒤 서버를 켜요
 - 새 버전은 저장소 main이 바뀌면 GitHub Actions가 자동으로 만들어 Releases(`server-latest`)에 올려요. 폰에서는 `stock update`만 하면 돼요
 
-**백업은 가끔 해두세요.** 폰이 고장 나면 계좌 데이터도 같이 사라져요. `stock backup` 후 다운로드 폴더의 `stock-backup-날짜` 폴더를 구글 드라이브 등에 올려두면 안전해요.
+**자동 백업:** 서버가 하루 한 번 계좌 DB를 `~/stock/data/backups/stock-날짜.db`로 백업해요 (14일치 보관, 앱의 더보기 › 설정에서 마지막 백업 확인). 다운로드 폴더에 두려면 `termux-setup-storage`를 한 번 한 뒤 `~/stock/.env`에 `BACKUP_DIR=/data/data/com.termux/files/home/storage/downloads/stock-backup`을 넣고 `stock restart`.
+자동 백업에서 복원: `stock stop` → `mkdir -p ~/stock/old && mv ~/stock/data/stock.db* ~/stock/old/` → `cp ~/stock/data/backups/stock-날짜.db ~/stock/data/stock.db` → `stock start`
+
+**전체 백업(푸시 키·로그인 키 포함)도 가끔 해두세요.** 폰이 고장 나면 계좌 데이터도 같이 사라져요. `stock backup` 후 다운로드 폴더의 `stock-backup-날짜` 폴더를 구글 드라이브 등에 올려두면 안전해요.
 복원: `stock stop` → `cp -r ~/storage/downloads/stock-backup-날짜/. ~/stock/data/` → `stock start`
 
 ## 8. 문제 해결

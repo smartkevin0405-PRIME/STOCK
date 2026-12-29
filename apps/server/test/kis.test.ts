@@ -179,7 +179,8 @@ describe('한투 클라이언트', () => {
     // 파일엔 앱키 원문이 없음, 권한 600
     const saved = readFileSync(tokenFile, 'utf8');
     expect(saved).not.toContain('app-key');
-    expect(statSync(tokenFile).mode & 0o777).toBe(0o600);
+    // 윈도우에는 유닉스 파일 권한이 없음
+    if (process.platform !== 'win32') expect(statSync(tokenFile).mode & 0o777).toBe(0o600);
 
     const b = fakeKis(ROUTES);
     const { client: again } = makeClient(b.fetchFn, { tokenFile });

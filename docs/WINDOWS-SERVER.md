@@ -99,7 +99,11 @@ LTE로도 되는지 확인해보세요 (와이파이 끄고).
 - 파일 위치: 프로그램 `C:\StockServer\app`, 계좌 데이터 `C:\StockServer\data`, 설정 `C:\StockServer\.env`, 로그 `C:\StockServer\server.log`
 - `.env`와 `data` 폴더는 관리자만 열 수 있게 잠겨 있어요 (비밀번호·서명 키가 있어서)
 
-**백업은 가끔 해두세요.** 노트북이 고장 나면 계좌 데이터도 같이 사라져요. `stock backup` 후 바탕화면의 `stock-backup-날짜` 폴더를 구글 드라이브 등에 올려두면 안전해요.
+**자동 백업:** 서버가 하루 한 번 계좌 DB를 `C:\StockServer\data\backups\stock-날짜.db`로 백업해요 (14일치 보관, 앱의 더보기 › 설정에서 마지막 백업 확인).
+노트북 안에만 있으면 고장 났을 때 같이 사라지니, `.env`에 `BACKUP_DIR=C:/Users/내이름/OneDrive/stock-backup` 처럼 클라우드와 동기화되는 폴더를 넣고 `stock restart` 하는 걸 추천해요.
+자동 백업에서 복원: `stock stop` → `C:\StockServer\data`의 `stock.db`, `stock.db-wal`, `stock.db-shm`을 다른 곳으로 옮기기 → 백업 파일을 `C:\StockServer\data\stock.db`로 복사 → `stock start`
+
+**전체 백업(푸시 키·로그인 키 포함)도 가끔 해두세요.** 노트북이 고장 나면 계좌 데이터도 같이 사라져요. `stock backup` 후 바탕화면의 `stock-backup-날짜` 폴더를 구글 드라이브 등에 올려두면 안전해요.
 복원: `stock stop` → 백업 폴더 안의 파일을 `C:\StockServer\data`에 덮어쓰기 → `stock start`
 
 ## 7. 재부팅되면?

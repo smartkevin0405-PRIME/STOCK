@@ -135,7 +135,9 @@ docker image prune -f   # 예전 이미지 정리
 
 `/data` 안의 파일이 전부예요: `stock.db*`(계좌·주문·일지), `vapid.json`(푸시 키), `auth-secret`(로그인 서명 키), `stocks.json`(종목 목록).
 
-**백업** (앱을 1~2초 멈추고 복사 → DB가 깨지지 않게)
+**자동 백업**: 서버가 하루 한 번 `/data/backups/stock-날짜.db`로 계좌 DB를 백업해요 (14일치). 같은 볼륨 안이라 VM이 사라지면 같이 사라지니, 아래 방법으로 가끔 PC로도 가져오세요.
+
+**전체 백업** (앱을 1~2초 멈추고 복사 → DB가 깨지지 않게)
 
 ```bash
 cd ~/stock

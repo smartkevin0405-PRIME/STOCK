@@ -4,7 +4,7 @@ import { DEFAULT_CONFIG } from './config';
 import { calcCosts } from './fees';
 import { marketFillPrice } from './matching';
 import { roundMoney } from './money';
-import { isValidTick, priceLimits, tickSize } from './tick';
+import { isValidTick, priceLimits, quoteForNextOrder, tickSize } from './tick';
 
 export interface OrderRequest {
   stock: StockInfo;
@@ -23,6 +23,8 @@ export interface OrderContext {
   /** 이미 걸어둔 매수 주문에 묶인 금액 (해당 통화) */
   pendingBuyAmount?: number;
   config?: TradingConfig;
+  /** 지금 장이 열려 있는지 (기본 true). 닫혀 있으면 상·하한가를 다음 장 기준으로 검사 */
+  marketOpen?: boolean;
 }
 
 export interface OrderEstimate {
@@ -51,11 +53,42 @@ function fmt(n: number): string {
   return n.toLocaleString('en-US', { maximumFractionDigits: 4 });
 }
 
+/** 가격 × 수량 → 수수료·세금까지 더한 예상 금액 */
+export function estimateOrder(stock: StockInfo, side: OrderSide, price: number, qty: number, config: TradingConfig = DEFAULT_CONFIG): OrderEstimate {
+  const { currency, market, kind } = stock;
+  const amount = roundMoney(price * qty, currency, 'round');
+  const { commission, tax } = calcCosts(market, side, amount, config, kind);
+  const total = roundMoney(side === 'buy' ? amount + commission : amount - commission - tax, currency, 'round');
+  return { price, amount, commission, tax, total, currency };
+}
+
+/** 지금 돈(available, 해당 통화)으로 살 수 있는 최대 수량. 시장가는 실제 체결될 가격(호가단위 올림 포함) 기준 */
+export function maxBuyQty(
+  req: { stock: StockInfo; type: OrderType; limitPrice?: number },
+  ctx: { quote: Quote; available: number; config?: TradingConfig; marketOpen?: boolean },
+): number {
+  const config = ctx.config ?? DEFAULT_CONFIG;
+  const { stock } = req;
+  const price =
+    req.type === 'limit'
+      ? (req.limitPrice ?? 0)
+      : marketFillPrice(stock.market, 'buy', quoteForNextOrder(ctx.quote, ctx.marketOpen ?? true), config, stock.kind);
+  if (!(price > 0) || !(ctx.available > 0)) return 0;
+  const fits = (qty: number) => estimateOrder(stock, 'buy', price, qty, config).total <= ctx.available + 1e-9;
+  let qty = Math.floor(ctx.available / price);
+  // 수수료만큼 넘치면 비율로 한 번에 줄이고, 반올림 오차는 1주씩 맞춤
+  if (!fits(qty)) qty = Math.floor(ctx.available / (price * (1 + (stock.market === 'KR' ? config.krCommissionRate : config.usCommissionRate))));
+  while (qty > 0 && !fits(qty)) qty--;
+  while (fits(qty + 1)) qty++;
+  return qty;
+}
+
 /** 주문 전 확인: 수량·호가단위·가격제한폭·잔고 검사 + 예상 금액 계산 */
 export function validateOrder(req: OrderRequest, ctx: OrderContext): OrderValidation {
   const config = ctx.config ?? DEFAULT_CONFIG;
   const { stock, side, type, qty } = req;
-  const market = stock.market;
+  const { market, kind, currency } = stock;
+  const quote = quoteForNextOrder(ctx.quote, ctx.marketOpen ?? true);
 
   if (!Number.isInteger(qty) || qty <= 0) {
     return { ok: false, code: 'INVALID_QTY', message: '수량은 1주 이상 정수로 입력해주세요' };
@@ -67,14 +100,14 @@ export function validateOrder(req: OrderRequest, ctx: OrderContext): OrderValida
     if (limit === undefined || !(limit > 0)) {
       return { ok: false, code: 'INVALID_PRICE', message: '주문 가격을 입력해주세요' };
     }
-    if (!isValidTick(market, limit)) {
+    if (!isValidTick(market, limit, kind)) {
       return {
         ok: false,
         code: 'INVALID_TICK',
-        message: `호가단위에 맞지 않는 가격이에요 (이 가격대 호가단위: ${fmt(tickSize(market, limit))})`,
+        message: `호가단위에 맞지 않는 가격이에요 (이 가격대 호가단위: ${fmt(tickSize(market, limit, kind))})`,
       };
     }
-    const limits = priceLimits(market, ctx.quote.prevClose, config.krPriceLimitRate);
+    const limits = priceLimits(market, quote.prevClose, config.krPriceLimitRate, kind);
     if (limits && (limit > limits.upper || limit < limits.lower)) {
       return {
         ok: false,
@@ -84,14 +117,11 @@ export function validateOrder(req: OrderRequest, ctx: OrderContext): OrderValida
     }
     price = limit;
   } else {
-    price = marketFillPrice(market, side, ctx.quote, config);
+    price = marketFillPrice(market, side, quote, config, kind);
   }
 
-  const currency = stock.currency;
-  const amount = roundMoney(price * qty, currency, 'round');
-  const { commission, tax } = calcCosts(market, side, amount, config);
-  const total = side === 'buy' ? roundMoney(amount + commission, currency, 'round') : roundMoney(amount - commission - tax, currency, 'round');
-  const estimate: OrderEstimate = { price, amount, commission, tax, total, currency };
+  const estimate = estimateOrder(stock, side, price, qty, config);
+  const { total } = estimate;
 
   if (side === 'buy') {
     const available = ctx.cash[currency] - (ctx.pendingBuyAmount ?? 0);

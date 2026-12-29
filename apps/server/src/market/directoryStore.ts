@@ -3,7 +3,11 @@ import { dirname } from 'node:path';
 import type { StockInfo } from '@stock/shared';
 import type { StockDirectory } from './directory';
 
+/** 저장 형식이 바뀌면 올림 → 예전 파일은 일단 쓰되 바로 새로 받음 (2: ETF·ETN 구분, 미국 ETF 추가) */
+const VERSION = 2;
+
 interface Saved {
+  version?: number;
   updatedAt: number;
   stocks: StockInfo[];
 }
@@ -34,7 +38,7 @@ export class DirectoryStore {
       const saved = JSON.parse(await readFile(this.o.file, 'utf8')) as Saved;
       if (Array.isArray(saved.stocks) && saved.stocks.length >= (this.o.minCount ?? 1)) {
         this.o.directory.replace(saved.stocks);
-        this.updatedAt = saved.updatedAt;
+        this.updatedAt = saved.version === VERSION ? saved.updatedAt : 0;
         this.o.log?.(`종목 목록 ${saved.stocks.length}개 불러옴 (파일)`);
       }
     } catch {
@@ -54,7 +58,7 @@ export class DirectoryStore {
         this.o.directory.replace(stocks);
         this.updatedAt = (this.o.now ?? Date.now)();
         await mkdir(dirname(this.o.file), { recursive: true });
-        await writeFile(this.o.file, JSON.stringify({ updatedAt: this.updatedAt, stocks } satisfies Saved));
+        await writeFile(this.o.file, JSON.stringify({ version: VERSION, updatedAt: this.updatedAt, stocks } satisfies Saved));
         this.o.log?.(`종목 목록 ${stocks.length}개 갱신`);
       } finally {
         this.refreshing = undefined;

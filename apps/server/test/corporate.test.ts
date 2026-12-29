@@ -66,6 +66,33 @@ describe('액면분할', () => {
     expect(trading.view().cash.KRW).toBe(cash + 70_000); // 0.5주 × 140,000원
   });
 
+  it('주식병합: 자투리가 생겨도 통계·코치가 열리고 수량이 계좌와 맞음', async () => {
+    const at = KR_OPEN + DAY;
+    // 10 : 1 병합. 여러 번 나눠 사면 0.1 단위 소수점 오차가 쌓임
+    const { trading, provider, corp, setNow } = setup({ dividends: [], splits: [{ date: at, ratio: 0.1 }] });
+    for (const qty of [2, 7, 1, 13]) await trading.placeOrder({ code: '005930', side: 'buy', type: 'limit', qty, limitPrice: 70_000 });
+    const t = at + 3_600_000;
+    setNow(t);
+    await corp.run();
+    expect(trading.view().positions[0]).toMatchObject({ qty: 2 });
+    const held = () => trading.adjustedFills(trading.account().id).reduce((q, f) => q + (f.side === 'buy' ? f.qty : -f.qty), 0);
+    expect(held()).toBeCloseTo(2, 6);
+
+    provider.prices.set('005930', 700_000);
+    provider.prevCloses.set('005930', 700_000);
+    await trading.placeOrder({ code: '005930', side: 'sell', type: 'limit', qty: 2, limitPrice: 700_000 });
+    trading.repo.setSetting('stopLossRate', '-0.05');
+    const stats = new StatsService(trading, provider, () => t);
+    expect((await stats.stats('all')).trades.count).toBe(1);
+    expect((await stats.coach()).report.findings.length).toBeGreaterThan(0);
+
+    // 병합 뒤 새로 산 것도 자투리와 섞이지 않음
+    await trading.placeOrder({ code: '005930', side: 'buy', type: 'limit', qty: 3, limitPrice: 700_000 });
+    await trading.placeOrder({ code: '005930', side: 'sell', type: 'limit', qty: 3, limitPrice: 700_000 });
+    expect((await stats.stats('all')).trades.count).toBe(2);
+    expect(held()).toBeCloseTo(0, 6);
+  });
+
   it('분할 환산 함수', () => {
     const f = { orderId: 'o', code: 'A', side: 'buy' as const, price: 100, qty: 2, amount: 200, commission: 0, tax: 0, currency: 'USD' as const, executedAt: 1 };
     expect(adjustForSplits([f], [{ code: 'A', date: 5, value: 4 }])[0]).toMatchObject({ qty: 8, price: 25 });

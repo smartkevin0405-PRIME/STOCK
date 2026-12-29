@@ -1,5 +1,5 @@
 import type { Market, MarketStatus } from '@stock/shared';
-import { HOLIDAYS } from './holidays';
+import { EARLY_CLOSES, HOLIDAYS } from './holidays';
 
 interface SessionDef {
   timeZone: string;
@@ -71,7 +71,10 @@ export function getMarketStatus(market: Market, now: number = Date.now()): Marke
   const s = SESSIONS[market];
   const today = zonedParts(now, s.timeZone);
   const openAt = (y: number, m: number, d: number) => zonedToUtc(y, m, d, s.open[0], s.open[1], s.timeZone);
-  const closeAt = (y: number, m: number, d: number) => zonedToUtc(y, m, d, s.close[0], s.close[1], s.timeZone);
+  const closeAt = (y: number, m: number, d: number) => {
+    const [h, min] = EARLY_CLOSES[market].get(ymd(y, m, d)) ?? s.close;
+    return zonedToUtc(y, m, d, h, min, s.timeZone);
+  };
 
   const isToday = isTradingDay(market, today.year, today.month, today.day);
   const todayOpen = openAt(today.year, today.month, today.day);
@@ -107,4 +110,13 @@ export function sessionCloseAt(market: Market, now: number = Date.now()): number
   const s = getMarketStatus(market, now);
   if (s.state === 'open' && s.closeAt) return s.closeAt;
   return getMarketStatus(market, s.nextOpen).closeAt ?? s.nextOpen;
+}
+
+/**
+ * 예약주문의 유효 기한 = 다음 장의 마감.
+ * 일정표로는 장중인데 실제로는 닫혀 있는 날(예고 없는 휴장·조기 폐장)이면 오늘은 건너뛰고 그다음 장
+ */
+export function nextSessionCloseAt(market: Market, now: number = Date.now()): number {
+  const s = getMarketStatus(market, now);
+  return sessionCloseAt(market, s.closeAt ?? now);
 }

@@ -47,8 +47,8 @@ describe('AI API 라우트', () => {
   let on: Awaited<ReturnType<typeof buildApp>>;
 
   beforeAll(async () => {
-    off = await buildApp({ provider, trading });
-    on = await buildApp({ provider, trading, ai });
+    off = await buildApp({ provider, trading, now: () => now });
+    on = await buildApp({ provider, trading, ai, now: () => now });
     await trading.placeOrder({ code: '005930', side: 'buy', type: 'market', qty: 10, note: { text: '급등해서 따라 샀음', tags: ['뇌동매매'] } });
     now += 3_600_000;
     provider.prices.set('005930', 63_000);

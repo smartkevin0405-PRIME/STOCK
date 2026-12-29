@@ -33,16 +33,35 @@ export const fetchYahooEvents: CorporateFetcher = async (stock, from, to) => {
   };
 };
 
+const EPS = 1e-6;
+
 /**
  * 분할 전 체결을 분할 후 기준으로 환산 (수량 × 비율, 가격 ÷ 비율).
- * 이렇게 해야 분할 뒤에 판 수량이 산 수량보다 많아 보이지 않음 (통계·코치용)
+ * 이렇게 해야 분할 뒤에 판 수량이 산 수량보다 많아 보이지 않음 (통계·코치용).
+ * 병합으로 생긴 1주 미만 자투리는 계좌에서 현금으로 정산했으니, 마지막에 산 것부터 그만큼 덜 산 걸로 봄
  */
 export function adjustForSplits<T extends Fill>(fills: readonly T[], splits: readonly { code: string; date: number; value: number }[]): T[] {
-  if (splits.length === 0) return [...fills];
-  return fills.map((f) => {
-    const ratio = splits.filter((s) => s.code === f.code && f.executedAt < s.date).reduce((r, s) => r * s.value, 1);
-    return ratio === 1 ? f : { ...f, qty: f.qty * ratio, price: f.price / ratio };
-  });
+  let out = [...fills];
+  for (const s of [...splits].sort((a, b) => a.date - b.date)) {
+    if (s.value === 1) continue;
+    const before = (f: T) => f.code === s.code && f.executedAt < s.date;
+    out = out.map((f) => (before(f) ? { ...f, qty: f.qty * s.value, price: f.price / s.value } : f));
+
+    const held = out.filter(before).reduce((q, f) => q + (f.side === 'buy' ? f.qty : -f.qty), 0);
+    let leftover = held - Math.floor(held + EPS);
+    if (leftover <= EPS) continue;
+    const buys = out.filter((f) => before(f) && f.side === 'buy').sort((a, b) => b.executedAt - a.executedAt);
+    for (const buy of buys) {
+      if (leftover <= EPS) break;
+      const cut = Math.min(buy.qty, leftover);
+      leftover -= cut;
+      const rest = (buy.qty - cut) / buy.qty;
+      const i = out.indexOf(buy);
+      if (buy.qty - cut <= EPS) out.splice(i, 1);
+      else out[i] = { ...buy, qty: buy.qty - cut, amount: buy.amount * rest, commission: buy.commission * rest };
+    }
+  }
+  return out;
 }
 
 export interface AppliedAction {

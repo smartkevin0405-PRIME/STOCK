@@ -198,6 +198,21 @@ describe('장 시간', () => {
     expect(order.status).toBe('reserved');
   });
 
+  it('예고 없이 닫힌 날 주문은 오늘 취소되지 않고 다음 장으로 넘어감', async () => {
+    const { svc, provider, setNow } = setup();
+    provider.marketStatus = 'closed';
+    const { order } = await svc.placeOrder({ code: '005930', side: 'buy', type: 'limit', qty: 1, limitPrice: 60_000 });
+    expect(order.expiresAt).toBe(Date.parse('2026-11-04T06:30:00Z'));
+    setNow(Date.parse('2026-11-03T06:30:00Z'));
+    await svc.processOpenOrders();
+    expect(svc.openOrders()).toHaveLength(1);
+    // 장이 열려서 대기 주문이 되면 그날 마감까지
+    provider.marketStatus = 'open';
+    setNow(KR_NEXT_OPEN);
+    await svc.processOpenOrders();
+    expect(svc.openOrders()[0]).toMatchObject({ status: 'pending', expiresAt: Date.parse('2026-11-04T06:30:00Z') });
+  });
+
   it('예약 시장가: 장 시작 가격이 너무 올라 잔고가 모자라면 거부', async () => {
     const { svc, provider, setNow } = setup(KR_CLOSED);
     const qty = Math.floor(10_000_000 / (70_100 * 1.00015));
@@ -270,6 +285,38 @@ describe('하루 자산 기록 (오늘 수익)', () => {
     expect((await svc.snapshotIfDue())?.totalKrw).toBe(snap?.totalKrw);
     expect(svc.snapshots().map((s) => s.day)).toEqual(['2026-11-03', '2026-11-04']);
     expect(svc.view().dayBase?.totalKrw).toBe(snap?.totalKrw);
+  });
+
+  it('시세·환율을 못 받으면 틀린 값을 남기지 않고, 받을 수 있을 때 기록', async () => {
+    const { svc, provider, setNow, events } = setup();
+    await svc.placeOrder({ code: '005930', side: 'buy', type: 'limit', qty: 10, limitPrice: 70_000 });
+    const rate = provider.getUsdKrw;
+    provider.prices.delete('005930');
+    provider.getUsdKrw = async () => Promise.reject(new Error('offline'));
+    setNow(Date.parse('2026-11-03T22:30:00Z'));
+    expect(await svc.snapshotIfDue()).toBeUndefined();
+    // 오래 끊겨 있어도 아무것도 못 받으면 기록 안 함
+    setNow(Date.parse('2026-11-04T04:00:00Z'));
+    expect(await svc.snapshotIfDue()).toBeUndefined();
+    await expect(svc.reset()).rejects.toThrow('시세를 불러오지 못해');
+
+    provider.prices.set('005930', 80_000);
+    provider.getUsdKrw = rate;
+    expect(await svc.snapshotIfDue()).toMatchObject({ day: '2026-11-04', stockKrw: 800_000, usdKrw: 1_400 });
+    expect(events).toContain('day');
+  });
+
+  it('한 종목만 시세가 없으면 3시간 기다린 뒤 마지막 가격으로 기록', async () => {
+    const { svc, provider, setNow } = setup();
+    await svc.placeOrder({ code: '005930', side: 'buy', type: 'limit', qty: 10, limitPrice: 70_000 });
+    provider.prices.set('005930', 75_000);
+    await svc.currentValue();
+    provider.prices.delete('005930');
+    setNow(Date.parse('2026-11-03T22:30:00Z'));
+    expect(await svc.snapshotIfDue()).toBeUndefined();
+    setNow(Date.parse('2026-11-04T01:31:00Z'));
+    expect(await svc.snapshotIfDue()).toMatchObject({ stockKrw: 750_000 });
+    expect(svc.view().lastPrices).toEqual({ '005930': 75_000 });
   });
 
   it('리셋하면 새 시즌도 시작 기록', async () => {

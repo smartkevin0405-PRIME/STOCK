@@ -32,6 +32,8 @@ export interface FallbackOptions {
 
 type Op = 'quotes' | 'candles';
 
+const INTRADAY: ReadonlySet<CandleInterval> = new Set(['1m', '5m', '15m', '60m']);
+
 interface Health {
   failures: number;
   cooldownUntil: number;
@@ -103,18 +105,23 @@ export class FallbackSource implements QuoteSource {
     return out;
   }
 
+  /** 분봉은 앞 소스가 며칠치만 주기도 해서, 모자라면 그보다 오래된 봉을 다음 소스에서 채움 */
   async fetchCandles(stock: StockInfo, interval: CandleInterval, limit: number): Promise<Candle[]> {
     const errors: unknown[] = [];
+    let out: Candle[] = [];
     for (const s of this.candidates('candles')) {
       try {
         const candles = await s.fetchCandles(stock, interval, limit);
         this.markOk(s, 'candles');
-        return candles;
+        const first = out[0]?.time ?? Infinity;
+        out = [...candles.filter((c) => c.time < first), ...out];
+        if (!INTRADAY.has(interval) || out.length >= limit) break;
       } catch (e) {
         errors.push(e);
         if (!(e instanceof UnsupportedError)) this.markFail(s, 'candles');
       }
     }
+    if (out.length) return out.slice(-limit);
     throw new AggregateError(errors, `차트를 불러오지 못했어요 (${this.name})`);
   }
 

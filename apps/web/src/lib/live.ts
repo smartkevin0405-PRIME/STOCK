@@ -1,10 +1,13 @@
 import type { AccountEvent, IndexQuote, Quote, ServerMessage } from '@stock/shared';
-import { useEffect, useSyncExternalStore } from 'react';
-import { API_BASE } from './api';
+import { useEffect, useState, useSyncExternalStore } from 'react';
+import { API_BASE, api } from './api';
 import { getAuthState, getToken } from './auth';
 
 export type AlertMessage = Extract<ServerMessage, { type: 'alert' }>;
 export type AchievementMessage = Extract<ServerMessage, { type: 'achievement' }>;
+
+/** 서버는 지수를 3초마다 보냄 → 이만큼 아무것도 안 오면 끊긴 연결로 봄 (폰이 잠들었다 깨면 끊긴 걸 모를 수 있음) */
+const SILENT_MS = 15_000;
 
 /** 실시간 시세 저장소: WebSocket 하나로 화면에 보이는 종목만 구독 */
 class LiveStore {
@@ -18,6 +21,11 @@ class LiveStore {
   private accountHandler: ((e: AccountEvent) => void) | undefined;
   private alertHandler: ((m: AlertMessage) => void) | undefined;
   private achievementHandler: ((m: AchievementMessage) => void) | undefined;
+  private reconnectHandlers = new Set<() => void>();
+  private lastMessageAt = 0;
+  /** 연결이 끊겼거나 처음부터 실패한 적이 있음 → 다시 붙으면 놓친 내용을 새로 받아야 함 */
+  private missed = false;
+  private watching = false;
   connected = false;
 
   subscribe = (listener: () => void) => {
@@ -43,6 +51,12 @@ class LiveStore {
   /** 업적·챌린지를 새로 달성했을 때 */
   onAchievement(handler: (m: AchievementMessage) => void) {
     this.achievementHandler = handler;
+  }
+
+  /** 끊겼다가 다시 연결됐을 때 (끊긴 사이의 체결·시세를 새로 받을 곳) */
+  onReconnect(handler: () => void): () => void {
+    this.reconnectHandlers.add(handler);
+    return () => this.reconnectHandlers.delete(handler);
   }
 
   /** REST로 받은 시세 넣기 (더 최신 값이 있으면 무시) */
@@ -73,6 +87,7 @@ class LiveStore {
   connect() {
     // 로그아웃 상태면 연결 안 함 (로그인하면 다시 연결)
     if (this.ws || getAuthState() === 'out') return;
+    this.watchConnection();
     const base = API_BASE || window.location.origin;
     const token = getToken();
     // 브라우저 WebSocket은 헤더를 못 붙여서 주소에 토큰
@@ -81,10 +96,14 @@ class LiveStore {
     this.ws = ws;
     ws.onopen = () => {
       this.connected = true;
+      this.lastMessageAt = Date.now();
       this.sendSubscriptions();
       this.emit();
+      if (this.missed) this.catchUp();
+      this.missed = false;
     };
     ws.onmessage = (e) => {
+      this.lastMessageAt = Date.now();
       const msg = JSON.parse(String(e.data)) as ServerMessage;
       if (msg.type === 'quote') this.quotes.set(msg.quote.code, msg.quote);
       else if (msg.type === 'indices') this.indices = msg.indices;
@@ -102,11 +121,53 @@ class LiveStore {
       this.emit();
     };
     ws.onclose = () => {
-      this.connected = false;
-      this.ws = undefined;
-      this.emit();
+      this.dropped();
       setTimeout(() => this.connect(), 2_000);
     };
+  }
+
+  private dropped() {
+    this.connected = false;
+    this.missed = true;
+    this.ws = undefined;
+    this.emit();
+  }
+
+  /** 놓친 내용 다시 받기: 보고 있는 종목 시세 + 등록된 곳(계좌 등) */
+  private catchUp() {
+    const codes = [...this.counts.keys()];
+    for (let i = 0; i < codes.length; i += 100) {
+      api.quotes(codes.slice(i, i + 100)).then(({ quotes }) => quotes.forEach((q) => this.seed(q)), () => undefined);
+    }
+    for (const h of [...this.reconnectHandlers]) h();
+  }
+
+  /** 조용히 끊긴 연결 찾기 + 앱으로 돌아왔을 때 새로고침 (한 번만 등록) */
+  private watchConnection() {
+    if (this.watching) return;
+    this.watching = true;
+    setInterval(() => {
+      if (this.connected && Date.now() - this.lastMessageAt > SILENT_MS) this.restart();
+    }, 5_000);
+    window.addEventListener('online', () => {
+      if (!this.connected) this.restart();
+    });
+    let hiddenAt = 0;
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') hiddenAt = Date.now();
+      else if (this.connected && hiddenAt && Date.now() - hiddenAt > SILENT_MS) this.catchUp();
+    });
+  }
+
+  /** 닫힘 신호를 기다리지 않고 바로 새로 연결 */
+  private restart() {
+    const ws = this.ws;
+    if (ws) {
+      ws.onopen = ws.onmessage = ws.onclose = null;
+      ws.close();
+    }
+    this.dropped();
+    this.connect();
   }
 
   /** 로그인·로그아웃 뒤 새 토큰으로 다시 연결 */
@@ -145,6 +206,13 @@ export function useLiveQuote(code: string | undefined, initial?: Quote | null): 
     return live.retain(code);
   }, [code, initial]);
   return useSyncExternalStore(live.subscribe, () => (code ? live.getQuote(code) : undefined)) ?? initial ?? undefined;
+}
+
+/** 다시 연결될 때마다 커지는 숫자 (deps에 넣으면 그때 새로 불러옴) */
+export function useReconnects(): number {
+  const [n, setN] = useState(0);
+  useEffect(() => live.onReconnect(() => setN((x) => x + 1)), []);
+  return n;
 }
 
 export function useLiveIndices(): IndexQuote[] {

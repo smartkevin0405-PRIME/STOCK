@@ -1,6 +1,7 @@
-import type { Candle, CandleInterval, Exchange, IndexQuote, Market, Quote, RankingItem, RankingType, StockInfo } from '@stock/shared';
+import type { Candle, CandleInterval, Exchange, IndexQuote, Market, Quote, RankingItem, RankingType, StockInfo, StockKind } from '@stock/shared';
 import { currencyOf } from '@stock/shared';
 import { aggregateCandles, byMinutes } from './candles';
+import { US_ETF_ALIASES } from './etfAliases';
 import { fetchJson, kstStamp, num, sleep } from './http';
 import { UnsupportedError, type QuoteSource } from './sources';
 
@@ -36,6 +37,8 @@ interface PollResponse {
 interface ListResponse {
   totalCount?: number;
   stocks?: NaverItem[];
+  /** 미국 ETF 목록 */
+  etfs?: NaverItem[];
 }
 
 interface NaverCandle {
@@ -83,11 +86,18 @@ export function parseNaverQuote(x: NaverItem, code: string): Quote | null {
   };
 }
 
+/** 네이버 상품 구분 (stockEndType: stock / etf / etn). 주식이면 undefined */
+function kindOf(x: NaverItem): StockKind | undefined {
+  const t = x.stockEndType?.toLowerCase();
+  return t === 'etf' || t === 'etn' ? t : undefined;
+}
+
 /** 네이버 목록 항목 → 종목 정보 */
 export function parseNaverStock(x: NaverItem, market: Market, exchange: Exchange): StockInfo | null {
+  const kind = kindOf(x);
   if (market === 'KR') {
     if (!x.itemCode || !x.stockName) return null;
-    return { code: x.itemCode, market, exchange, nameKo: x.stockName, nameEn: '', currency: 'KRW' };
+    return { code: x.itemCode, market, exchange, nameKo: x.stockName, nameEn: '', currency: 'KRW', ...(kind ? { kind } : {}) };
   }
   if (!x.symbolCode || !x.stockName) return null;
   return {
@@ -98,6 +108,7 @@ export function parseNaverStock(x: NaverItem, market: Market, exchange: Exchange
     nameEn: x.stockNameEng ?? x.stockName,
     currency: currencyOf(market),
     ...(x.reutersCode ? { naverCode: x.reutersCode } : {}),
+    ...(kind ? { kind } : {}),
   };
 }
 
@@ -273,4 +284,25 @@ export async function fetchNaverDirectory(pause = 150): Promise<StockInfo[]> {
     }
   }
   return out;
+}
+
+/** 이 API는 한 번에 60개까지만 줌 */
+const ETF_PAGE = 60;
+
+/** 미국 상장 ETF 전체 (시가총액 순, 약 5,900개). 이름이 영어뿐이라 자주 찾는 ETF는 한글 별칭을 붙임 */
+export async function fetchNaverUsEtfs(pause = 100): Promise<StockInfo[]> {
+  const out = new Map<string, StockInfo>();
+  for (let page = 1; page <= 200; page++) {
+    const { etfs = [] } = await fetchJson<ListResponse>(`https://api.stock.naver.com/etf/marketValue?page=${page}&pageSize=${ETF_PAGE}`, 15_000);
+    for (const x of etfs) {
+      const s = parseNaverStock(x, 'US', exchangeOf(x, 'US'));
+      if (!s) continue;
+      const aliases = US_ETF_ALIASES[s.code];
+      out.set(s.code, { ...s, kind: 'etf', ...(aliases ? { aliases: [...aliases] } : {}) });
+    }
+    if (etfs.length < ETF_PAGE) break;
+    await sleep(pause);
+  }
+  if (out.size === 0) throw new Error('네이버 미국 ETF 목록 형식이 바뀌었어요');
+  return [...out.values()];
 }

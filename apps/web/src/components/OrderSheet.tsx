@@ -1,4 +1,4 @@
-import { DEFAULT_CONFIG, getMarketStatus, priceLimits, roundToTick, tickSize, validateOrder } from '@stock/core';
+import { getMarketStatus, maxBuyQty, priceLimits, quoteForNextOrder, roundToTick, tickSize, validateOrder } from '@stock/core';
 import type { JournalNote, OrderSide, OrderType, Quote, StockInfo } from '@stock/shared';
 import { useState, type ReactNode } from 'react';
 import { account, useAccount } from '../lib/account';
@@ -22,7 +22,8 @@ export function OrderSheet({ stock, quote, initialSide, onClose }: Props) {
   const acct = useAccount();
   const [side, setSide] = useState<OrderSide>(initialSide);
   const [type, setType] = useState<OrderType>('limit');
-  const [priceText, setPriceText] = useState(() => formatNumberInput(String(quote.price)));
+  // 중간가 체결로 현재가가 호가단위에 안 맞을 때도 있어서 맞춰서 시작
+  const [priceText, setPriceText] = useState(() => formatNumberInput(String(roundToTick(market, quote.price, 'nearest', stock.kind))));
   const [qtyText, setQtyText] = useState('1');
   const [busy, setBusy] = useState(false);
   const [serverError, setServerError] = useState<string>();
@@ -39,22 +40,19 @@ export function OrderSheet({ stock, quote, initialSide, onClose }: Props) {
   const sellable = acct?.sellable[stock.code] ?? 0;
   const position = held ? { ...held, qty: sellable } : undefined;
   const status = getMarketStatus(market);
-  const limits = priceLimits(market, quote.prevClose);
+  // 일정표로는 장중이어도 실제로 닫혀 있을 수 있음 (예고 없는 휴장) — 서버와 같은 기준
+  const marketOpen = status.state === 'open' && quote.marketStatus !== 'closed';
+  const limits = priceLimits(market, quoteForNextOrder(quote, marketOpen).prevClose, undefined, stock.kind);
 
-  const result = validateOrder({ stock, side, type, qty, limitPrice: type === 'limit' ? price : undefined }, { quote, cash, position });
+  const result = validateOrder({ stock, side, type, qty, limitPrice: type === 'limit' ? price : undefined }, { quote, cash, position, marketOpen });
   const estimate = result.estimate;
 
   const stepPrice = (dir: 1 | -1) => {
-    const tick = dir > 0 ? tickSize(market, price) : tickSize(market, price - 1e-9);
-    setPrice(roundToTick(market, price + dir * tick, 'nearest'));
+    const tick = dir > 0 ? tickSize(market, price, stock.kind) : tickSize(market, price - 1e-9, stock.kind);
+    setPrice(roundToTick(market, price + dir * tick, 'nearest', stock.kind));
   };
 
-  const maxQty = () => {
-    if (side === 'sell') return sellable;
-    const unit = (type === 'limit' ? price : quote.price) * (1 + DEFAULT_CONFIG.slippageRate);
-    const rate = market === 'KR' ? DEFAULT_CONFIG.krCommissionRate : DEFAULT_CONFIG.usCommissionRate;
-    return unit > 0 ? Math.max(0, Math.floor(cash[stock.currency] / (unit * (1 + rate)))) : 0;
-  };
+  const max = side === 'sell' ? sellable : maxBuyQty({ stock, type, limitPrice: price }, { quote, available: cash[stock.currency], marketOpen });
 
   const submit = async () => {
     setBusy(true);
@@ -125,7 +123,7 @@ export function OrderSheet({ stock, quote, initialSide, onClose }: Props) {
             </p>
           )}
 
-          <Field label="수량" right={<button className="text-xs font-semibold text-brand" onClick={() => setQty(maxQty())}>최대 {maxQty().toLocaleString()}주</button>}>
+          <Field label="수량" right={<button className="text-xs font-semibold text-brand" onClick={() => setQty(max)}>최대 {max.toLocaleString()}주</button>}>
             <Stepper onMinus={() => setQty(Math.max(1, qty - 1))} onPlus={() => setQty(qty + 1)}>
               <input
                 inputMode="numeric"
@@ -159,7 +157,7 @@ export function OrderSheet({ stock, quote, initialSide, onClose }: Props) {
           )}
 
           {error && <p className="text-sm font-medium text-up">{error}</p>}
-          {status.state === 'closed' && (
+          {!marketOpen && (
             <p className="text-xs text-sub">
               지금은 장이 닫혀 있어요. 주문하면 예약주문으로 저장돼서 다음 장 시작({formatDateTime(status.nextOpen)})에 처리돼요.
             </p>

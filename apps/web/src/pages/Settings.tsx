@@ -3,6 +3,7 @@ import { Link } from 'react-router';
 import { Card, Segmented, SectionTitle, SubPage } from '../components/Layout';
 import { api, apiFetch } from '../lib/api';
 import { authRequired } from '../lib/auth';
+import { formatDateTime } from '../lib/format';
 import { sourceName, useDataStatus } from '../lib/status';
 import { useTheme, type ThemeSetting } from '../lib/theme';
 import { useAsync } from '../lib/useAsync';
@@ -19,6 +20,7 @@ export function Settings() {
   }, []);
   const push = useAsync(() => api.pushInfo(), []);
   const fcm = useAsync(() => api.fcmInfo().catch(() => ({ enabled: false, devices: 0 })), []);
+  const backup = useAsync(() => api.backup(), []);
   const rules = useAsync(() => api.settings(), []);
 
   const kis = status?.KR.source === 'kis' || status?.US.source === 'kis';
@@ -34,7 +36,7 @@ export function Settings() {
   const rows: [string, string][] = [
     ['국내 매매 수수료', pct(c.krCommissionRate)],
     ['미국 매매 수수료', pct(c.usCommissionRate)],
-    ['국내 매도 세금', pct(c.krSellTaxRate)],
+    ['국내 매도 세금 (ETF·ETN은 없음)', pct(c.krSellTaxRate)],
     ['시장가 슬리피지', pct(c.slippageRate)],
     ['환전 스프레드', pct(c.fxSpreadRate)],
     ['국내 가격제한폭', `±${pct(c.krPriceLimitRate)}`],
@@ -84,6 +86,20 @@ export function Settings() {
           ))}
         </ul>
         <p className="mt-3 text-xs text-sub">키는 서버 환경변수로만 넣어요. 앱이나 깃에는 저장하지 않아요.</p>
+      </Card>
+
+      <Card>
+        <SectionTitle>자동 백업</SectionTitle>
+        <div className="space-y-1.5 text-sm">
+          <div className="flex justify-between">
+            <span className="text-sub">마지막 백업</span>
+            <span className="font-medium">
+              {!backup.data ? '…' : !backup.data.enabled ? '꺼짐' : backup.data.lastAt ? `${formatDateTime(backup.data.lastAt)} · ${backup.data.count}일치` : '아직 없음'}
+            </span>
+          </div>
+          {backup.data?.dir && <p className="break-all text-xs text-sub">서버 컴퓨터의 {backup.data.dir}</p>}
+          {backup.data?.error && <p className="text-xs font-medium text-up">백업 실패: {backup.data.error}</p>}
+        </div>
       </Card>
 
       <Card>

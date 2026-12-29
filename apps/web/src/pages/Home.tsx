@@ -72,7 +72,9 @@ export function Home() {
           보유 주식
         </SectionTitle>
         {acct && acct.positions.length > 0 ? (
-          acct.positions.map((p) => <HoldingRow key={p.code} position={p} stock={acct.stocks[p.code]} />)
+          acct.positions.map((p) => <HoldingRow key={p.code} position={p} stock={acct.stocks[p.code]} lastPrice={acct.lastPrices?.[p.code]} />)
+        ) : !acct ? (
+          connected ? <Empty title="불러오는 중…" /> : <Empty title="서버에 연결하고 있어요" desc="연결되면 보유 주식이 바로 나와요" />
         ) : (
           <Empty
             title="아직 보유한 주식이 없어요"

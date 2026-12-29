@@ -1,4 +1,4 @@
-import type { Cash, Fill, Position, Quote } from '@stock/shared';
+import type { Cash, Fill, Position } from '@stock/shared';
 import { roundMoney } from './money';
 
 export interface AccountState {
@@ -69,7 +69,7 @@ export interface PortfolioValuation {
 /** 현재가 기준 평가. 시세가 없는 종목은 평균단가로 평가 */
 export function evaluatePortfolio(
   state: AccountState,
-  quotes: Record<string, Quote | undefined>,
+  quotes: Record<string, { price: number } | undefined>,
   usdKrw: number,
 ): PortfolioValuation {
   const toKrw = (v: number, ccy: Position['currency']) => (ccy === 'USD' ? v * usdKrw : v);

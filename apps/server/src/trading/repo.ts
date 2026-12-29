@@ -1,4 +1,4 @@
-import type { Cash, Currency, Fill, FxTrade, JournalNote, Order, OrderStatus, Position } from '@stock/shared';
+import type { Cash, Currency, Fill, FxTrade, JournalNote, Order, OrderStatus, Position, StockInfo } from '@stock/shared';
 import type { DatabaseSync } from 'node:sqlite';
 
 export interface SnapshotRow {
@@ -140,13 +140,13 @@ export class TradingRepo {
     return r ? { ...toOrder(r), accountId: r.account_id as number } : undefined;
   }
 
-  updateOrder(id: string, patch: Partial<Pick<Order, 'status' | 'qty' | 'limitPrice' | 'holdAmount' | 'reason'>>, now: number): void {
+  updateOrder(id: string, patch: Partial<Pick<Order, 'status' | 'qty' | 'limitPrice' | 'holdAmount' | 'reason' | 'expiresAt'>>, now: number): void {
     const cur = this.order(id);
     if (!cur) return;
     const next = { ...cur, ...patch };
     this.db
-      .prepare('UPDATE orders SET status = ?, qty = ?, limit_price = ?, hold_amount = ?, reason = ?, updated_at = ? WHERE id = ?')
-      .run(next.status, next.qty, next.limitPrice ?? null, next.status === 'pending' || next.status === 'reserved' ? (next.holdAmount ?? 0) : 0, next.reason ?? null, now, id);
+      .prepare('UPDATE orders SET status = ?, qty = ?, limit_price = ?, hold_amount = ?, reason = ?, expires_at = ?, updated_at = ? WHERE id = ?')
+      .run(next.status, next.qty, next.limitPrice ?? null, next.status === 'pending' || next.status === 'reserved' ? (next.holdAmount ?? 0) : 0, next.reason ?? null, next.expiresAt ?? null, now, id);
   }
 
   openOrders(accountId: number): Order[] {
@@ -311,6 +311,27 @@ export class TradingRepo {
     return (
       this.db.prepare(`SELECT * FROM fills WHERE order_id IN (${orderIds.map(() => '?').join(',')}) ORDER BY executed_at`).all(...orderIds) as Row[]
     ).map(toFill);
+  }
+
+  /** 거래한 종목 정보 저장 (마지막 가격은 그대로 둠) */
+  saveStock(stock: StockInfo, now: number): void {
+    this.db
+      .prepare('INSERT INTO known_stocks (code, info, updated_at) VALUES (?, ?, ?) ON CONFLICT(code) DO UPDATE SET info = excluded.info, updated_at = excluded.updated_at')
+      .run(stock.code, JSON.stringify(stock), now);
+  }
+
+  knownStocks(): StockInfo[] {
+    return (this.db.prepare('SELECT info FROM known_stocks').all() as { info: string }[]).map((r) => JSON.parse(r.info) as StockInfo);
+  }
+
+  /** 마지막으로 확인된 가격 (저장된 종목만) */
+  saveLastPrice(code: string, price: number, now: number): void {
+    this.db.prepare('UPDATE known_stocks SET last_price = ?, last_price_at = ? WHERE code = ?').run(price, now, code);
+  }
+
+  lastPrices(): Record<string, number> {
+    const rows = this.db.prepare('SELECT code, last_price FROM known_stocks WHERE last_price IS NOT NULL').all() as { code: string; last_price: number }[];
+    return Object.fromEntries(rows.map((r) => [r.code, r.last_price]));
   }
 
   /** 하루 기록은 하루 한 번만 (이미 있으면 무시) */

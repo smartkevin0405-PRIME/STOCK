@@ -2,12 +2,13 @@ import fastifyStatic from '@fastify/static';
 import websocket from '@fastify/websocket';
 import { getMarketStatus, searchStocks } from '@stock/core';
 import type { CandleInterval, ClientMessage, Quote, ServerMessage } from '@stock/shared';
-import Fastify from 'fastify';
+import Fastify, { type FastifyRequest } from 'fastify';
 import type { AiProvider } from './ai/provider';
 import { registerAiRoutes } from './ai/routes';
 import { registerOrderBookRoute, type OrderBookFetcher } from './market/orderbookRoutes';
 import { registerCors } from './cors';
 import { registerAuth, type AuthService } from './auth';
+import type { BackupService } from './backup';
 import type { MarketDataProvider } from './market/provider';
 import { registerAchievementRoutes } from './trading/achievementRoutes';
 import type { AchievementService } from './trading/achievements';
@@ -37,7 +38,7 @@ export interface AppOptions {
   /** 타임머신 리플레이 결과 저장소 */
   replay?: ReplayStore;
   /** 요청 로그. true(info), false(끔), 또는 { level: 'warn' } 같은 레벨 */
-  logger?: boolean | { level: string };
+  logger?: boolean | { level: string; stream?: { write(line: string): void } };
   /** 비밀번호 로그인 (없으면 로그인 없이) */
   auth?: AuthService;
   /** 빌드된 웹앱 폴더 (있으면 같은 포트에서 같이 서비스) */
@@ -50,7 +51,18 @@ export interface AppOptions {
   orderBook?: OrderBookFetcher;
   /** AI API (키 있을 때만). 없어도 질문 만들기는 됨 */
   ai?: AiProvider | null;
+  /** 자동 백업 (상태 표시용) */
+  backup?: BackupService;
+  now?: () => number;
 }
+
+/** 요청 로그 형식. /ws 주소에는 로그인 토큰이 붙어 있어서 가림 */
+const logRequest = (req: FastifyRequest) => ({
+  method: req.method,
+  url: req.url.replace(/([?&]token=)[^&]*/gi, '$1***'),
+  host: req.host,
+  remoteAddress: req.ip,
+});
 
 export async function buildApp({
   provider,
@@ -62,19 +74,21 @@ export async function buildApp({
   replay,
   orderBook,
   ai,
+  backup,
+  now,
   auth,
   webDir,
   trustProxy = false,
   logger = false,
   indicesIntervalMs = 3_000,
 }: AppOptions) {
-  const app = Fastify({ logger, trustProxy });
+  const app = Fastify({ logger: logger && { ...(logger === true ? {} : logger), serializers: { req: logRequest } }, trustProxy });
   // CORS 먼저 (앱의 사전 요청 OPTIONS가 로그인 검사에 막히지 않게)
   registerCors(app);
   await app.register(websocket);
   registerAuth(app, auth);
   if (trading) registerTradingRoutes(app, trading, provider, watchlists);
-  if (trading) registerAiRoutes(app, { trading, provider, ai: ai ?? null });
+  if (trading) registerAiRoutes(app, { trading, provider, ai: ai ?? null, ...(now ? { now } : {}) });
   if (alerts) registerAlertRoutes(app, { provider, alerts, push });
   if (achievements) registerAchievementRoutes(app, achievements);
   if (replay) registerReplayRoutes(app, { provider, store: replay });
@@ -87,6 +101,8 @@ export async function buildApp({
   };
 
   app.get('/api/health', async () => ({ ok: true, auth: !!auth, ...provider.status() }));
+
+  app.get('/api/backup', async () => backup?.status() ?? { enabled: false });
 
   // 검색 (q 없으면 전체)
   app.get<{ Querystring: { q?: string; limit?: string } }>('/api/stocks', async (req) => {

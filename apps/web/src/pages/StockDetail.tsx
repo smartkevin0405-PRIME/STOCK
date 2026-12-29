@@ -5,7 +5,8 @@ import { useNavigate, useParams } from 'react-router';
 import { Chart } from '../components/Chart';
 import { AlertSheet } from '../components/AlertSheet';
 import { BackIcon, BellIcon, StarIcon } from '../components/Icons';
-import { Empty } from '../components/Layout';
+import { Empty, SubPage } from '../components/Layout';
+import { NoQuote } from '../components/NoQuote';
 import { MyStock } from '../components/MyStock';
 import { OrderBook } from '../components/OrderBook';
 import { OrderSheet } from '../components/OrderSheet';
@@ -40,12 +41,24 @@ export function StockDetail() {
   const { data, error } = useAsync(() => api.stock(code), [code]);
   const quote = useLiveQuote(data?.stock.code, data?.quote);
 
-  if (error) return <Empty title="종목을 불러오지 못했어요" desc={error.message} />;
-  if (!data || !quote) return <div className="p-8 text-center text-sub">불러오는 중…</div>;
+  if (error)
+    return (
+      <SubPage title={code}>
+        <Empty title="종목을 불러오지 못했어요" desc={error.message} />
+      </SubPage>
+    );
+  if (!data)
+    return (
+      <SubPage title="">
+        <p className="p-8 text-center text-sub">불러오는 중…</p>
+      </SubPage>
+    );
+  // 시세가 오면(구독 중) 바로 아래 화면으로 바뀜
+  if (!quote) return <NoQuote stock={data.stock} />;
 
   const { stock } = data;
   const ccy = stock.currency;
-  const limits = priceLimits(stock.market, quote.prevClose);
+  const limits = priceLimits(stock.market, quote.prevClose, undefined, stock.kind);
 
   const fmt = (v: number | undefined) => (v === undefined ? '-' : formatPrice(v, ccy));
   const info: [string, string][] = [

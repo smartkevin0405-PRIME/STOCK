@@ -125,6 +125,23 @@ describe('로그인 켜진 서버', () => {
     ws.terminate();
   });
 
+  it('요청 로그에 로그인 토큰이 남지 않음', async () => {
+    const lines: string[] = [];
+    const logged = await buildApp({
+      provider: new TestProvider(),
+      auth: new AuthService({ password: 'pw', secret: 's' }),
+      logger: { level: 'info', stream: { write: (l) => void lines.push(l) } },
+    });
+    await logged.ready();
+    const ws = await logged.injectWS(`/ws?token=${encodeURIComponent(token)}`);
+    ws.terminate();
+    await logged.inject(`/api/quotes?codes=005930&token=${token}`);
+    await logged.close();
+    expect(lines.join('')).toContain('/ws?token=***');
+    expect(lines.join('')).toContain('codes=005930');
+    expect(lines.join('')).not.toContain(token);
+  });
+
   it('여러 번 틀리면 429', async () => {
     let last = 0;
     for (let i = 0; i < 6; i++) {
